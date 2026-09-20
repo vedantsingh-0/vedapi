@@ -7,3 +7,146 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum Role {
+  CLINIC_ADMIN
+  PHYSIOTHERAPIST
+  RECEPTIONIST
+  PATIENT
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+model Clinic {
+  id         String   @id @default(cuid())
+  name       String
+  slug       String   @unique
+  phone      String?
+  email      String?  @unique
+  address    String?
+  city       String?
+  state      String?
+  postalCode String?
+  country    String?  @default("India")
+  latitude   Float?
+  longitude  Float?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  users            User[]
+  patients         Patient[]
+  physiotherapists Physiotherapist[]
+
+  @@index([slug])
+  @@index([email])
+  @@index([isActive])
+  @@map("clinics")
+}
+
+model User {
+  id            String        @id @default(cuid())
+  clinicId      String?
+  name          String
+  email         String        @unique
+  phone         String?       @unique
+  passwordHash  String
+  role          Role
+  accountStatus AccountStatus @default(PENDING_VERIFICATION)
+  emailVerified DateTime?
+  phoneVerified DateTime?
+  lastLoginAt   DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  clinic          Clinic?          @relation(fields: [clinicId], references: [id], onDelete: SetNull)
+  patient         Patient?
+  physiotherapist Physiotherapist?
+
+  @@index([clinicId])
+  @@index([email])
+  @@index([phone])
+  @@index([role])
+  @@index([accountStatus])
+  @@map("users")
+}
+
+model Patient {
+  id                       String    @id @default(cuid())
+  clinicId                 String?
+  userId                   String?   @unique
+  firstName                String
+  lastName                 String
+  dateOfBirth              DateTime?
+  gender                   Gender?
+  phone                    String?
+  email                    String?   @unique
+  address                  String?
+  city                     String?
+  state                    String?
+  postalCode               String?
+  emergencyContactName     String?
+  emergencyContactPhone    String?
+  emergencyContactRelation String?
+  notes                    String?
+  isActive                 Boolean   @default(true)
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  clinic Clinic? @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([clinicId])
+  @@index([userId])
+  @@index([email])
+  @@index([phone])
+  @@index([isActive])
+  @@map("patients")
+}
+
+model Physiotherapist {
+  id                 String             @id @default(cuid())
+  clinicId           String?
+  userId             String             @unique
+  displayName        String
+  bio                String?
+  qualification      String?
+  institution        String?
+  graduationYear     Int?
+  yearsOfExperience  Int?               @default(0)
+  specialization     String?
+  licenseNumber      String?            @unique
+  verificationStatus VerificationStatus @default(PENDING)
+  verificationNotes  String?
+  verifiedAt         DateTime?
+  isActive           Boolean            @default(true)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  clinic Clinic? @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([clinicId])
+  @@index([userId])
+  @@index([licenseNumber])
+  @@index([verificationStatus])
+  @@index([isActive])
+  @@map("physiotherapists")
+}
