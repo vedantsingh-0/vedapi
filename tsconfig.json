@@ -12,10 +12,10 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "baseUrl": ".",
+    // "baseUrl": ".",
     "paths": {
-      "@physioflow/*": ["packages/*/src"]
-    }
+  "@/*": ["./src/*"]
+   }
   },
   "exclude": ["node_modules", "dist", "apps/*/dist", "packages/*/dist"]
 }
