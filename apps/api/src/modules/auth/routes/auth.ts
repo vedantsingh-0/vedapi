@@ -1,0 +1,16 @@
+import { Router } from "express";
+import { registerController, loginController, refreshController, logoutController, logoutAllController, meController } from "../controllers/auth.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../middleware/auth.js";
+import { registerSchema, loginSchema, refreshSchema, logoutSchema } from "../schemas/auth.js";
+
+const router = Router();
+
+router.post("/register", validate(registerSchema), registerController);
+router.post("/login", validate(loginSchema), loginController);
+router.post("/refresh", validate(refreshSchema), refreshController);
+router.post("/logout", validate(logoutSchema), logoutController);
+router.post("/logout-all", authenticate, logoutAllController);
+router.get("/me", authenticate, meController);
+
+export default router;

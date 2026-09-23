@@ -79,6 +79,7 @@ model User {
   clinic          Clinic?          @relation(fields: [clinicId], references: [id], onDelete: SetNull)
   patient         Patient?
   physiotherapist Physiotherapist?
+  refreshTokens   RefreshToken[]
 
   @@index([clinicId])
   @@index([email])
@@ -149,4 +150,22 @@ model Physiotherapist {
   @@index([verificationStatus])
   @@index([isActive])
   @@map("physiotherapists")
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tokenHash])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
 }

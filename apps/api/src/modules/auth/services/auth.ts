@@ -1,0 +1,263 @@
+import { prisma } from "../../../db.js";
+import {
+  generateAccessToken,
+  generateRefreshToken,
+  createRefreshTokenRecord,
+  validateRefreshToken,
+  revokeRefreshToken,
+  revokeAllUserRefreshTokens,
+  AccessTokenPayload,
+} from "../utils/tokens.js";
+import { hashPassword, verifyPassword } from "../utils/password.js";
+import { ApiError } from "../../../common/errors/api-error.js";
+import { RegisterInput, LoginInput } from "../schemas/auth.js";
+
+export interface AuthTokens {
+  accessToken: string;
+  refreshToken: string;
+}
+
+export interface UserWithProfile {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  clinicId: string | null;
+  accountStatus: string;
+  patient?: { id: string } | null;
+  physiotherapist?: { id: string; verificationStatus: string } | null;
+}
+
+async function findUserByEmail(email: string) {
+  return prisma.user.findUnique({
+    where: { email },
+    include: {
+      patient: { select: { id: true } },
+      physiotherapist: { select: { id: true, verificationStatus: true } },
+    },
+  });
+}
+
+export async function register(input: RegisterInput, userAgent?: string, ipAddress?: string): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
+  const { name, email, phone, password, role: inputRole, clinicId } = input;
+  const role = inputRole as string;
+
+  const existingUser = await findUserByEmail(email);
+  if (existingUser) {
+    throw ApiError.conflict("EMAIL_EXISTS", "Email already registered");
+  }
+
+  if (phone) {
+    const existingPhone = await prisma.user.findUnique({ where: { phone } });
+    if (existingPhone) {
+      throw ApiError.conflict("PHONE_EXISTS", "Phone number already registered");
+    }
+  }
+
+  if (role === "CLINIC_ADMIN") {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot self-register as CLINIC_ADMIN");
+  }
+
+  if (role === "RECEPTIONIST" && !clinicId) {
+    throw ApiError.badRequest("CLINIC_REQUIRED", "Clinic ID is required for RECEPTIONIST role");
+  }
+
+  if (clinicId) {
+    const clinic = await prisma.clinic.findUnique({ where: { id: clinicId } });
+    if (!clinic || !clinic.isActive) {
+      throw ApiError.notFound("CLINIC_NOT_FOUND", "Clinic not found or inactive");
+    }
+  }
+
+  const passwordHash = await hashPassword(password);
+
+  const user = await prisma.user.create({
+    data: {
+      name,
+      email,
+      phone,
+      passwordHash,
+      role: role as any,
+      clinicId,
+      accountStatus: role === "PHYSIOTHERAPIST" ? "PENDING_VERIFICATION" : "ACTIVE",
+    },
+    include: {
+      patient: { select: { id: true } },
+      physiotherapist: { select: { id: true, verificationStatus: true } },
+    },
+  });
+
+  if (role === "PATIENT") {
+    await prisma.patient.create({
+      data: {
+        userId: user.id,
+        clinicId,
+        firstName: name.split(" ")[0],
+        lastName: name.split(" ").slice(1).join(" ") || name,
+        email,
+        phone,
+      },
+    });
+  } else if (role === "PHYSIOTHERAPIST") {
+    await prisma.physiotherapist.create({
+      data: {
+        userId: user.id,
+        clinicId: clinicId || null,
+        displayName: name,
+        verificationStatus: "PENDING",
+      },
+    });
+  }
+
+  const tokens = await generateTokens(user, userAgent, ipAddress);
+
+  return {
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      clinicId: user.clinicId,
+      accountStatus: user.accountStatus,
+      patient: user.patient,
+      physiotherapist: user.physiotherapist,
+    },
+    tokens,
+  };
+}
+
+export async function login(input: LoginInput, userAgent?: string, ipAddress?: string): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
+  const { email, password } = input;
+
+  const user = await findUserByEmail(email);
+  if (!user) {
+    throw ApiError.unauthorized("INVALID_CREDENTIALS", "Invalid email or password");
+  }
+
+  const isValid = await verifyPassword(password, user.passwordHash);
+  if (!isValid) {
+    throw ApiError.unauthorized("INVALID_CREDENTIALS", "Invalid email or password");
+  }
+
+  if (user.accountStatus === "SUSPENDED") {
+    throw ApiError.forbidden("ACCOUNT_SUSPENDED", "Account has been suspended");
+  }
+
+  if (user.accountStatus === "INACTIVE") {
+    throw ApiError.forbidden("ACCOUNT_INACTIVE", "Account is inactive");
+  }
+
+  if (user.role === "PHYSIOTHERAPIST" && user.physiotherapist?.verificationStatus !== "VERIFIED") {
+    throw ApiError.forbidden("NOT_VERIFIED", "Physiotherapist account pending verification");
+  }
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { lastLoginAt: new Date() },
+  });
+
+  const tokens = await generateTokens(user, userAgent, ipAddress);
+
+  return {
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      clinicId: user.clinicId,
+      accountStatus: user.accountStatus,
+      patient: user.patient,
+      physiotherapist: user.physiotherapist,
+    },
+    tokens,
+  };
+}
+
+async function generateTokens(user: any, userAgent?: string, ipAddress?: string): Promise<AuthTokens> {
+  const accessTokenPayload: AccessTokenPayload = {
+    sub: user.id,
+    email: user.email,
+    role: user.role,
+    clinicId: user.clinicId,
+  };
+
+  const accessToken = generateAccessToken(accessTokenPayload);
+
+  const refreshTokenPayload = {
+    sub: user.id,
+    tokenId: "",
+  };
+
+  const refreshToken = generateRefreshToken(refreshTokenPayload);
+
+  await createRefreshTokenRecord(user.id, refreshToken, userAgent, ipAddress);
+
+  return { accessToken, refreshToken };
+}
+
+export async function refresh(refreshToken: string, userAgent?: string, ipAddress?: string): Promise<AuthTokens> {
+  const validation = await validateRefreshToken(refreshToken);
+  if (!validation) {
+    throw ApiError.unauthorized("INVALID_REFRESH_TOKEN", "Refresh token expired or invalid");
+  }
+
+  await revokeRefreshToken(validation.tokenId);
+
+  const user = await prisma.user.findUnique({
+    where: { id: validation.userId },
+    include: {
+      patient: { select: { id: true } },
+      physiotherapist: { select: { id: true, verificationStatus: true } },
+    },
+  });
+
+  if (!user) {
+    throw ApiError.unauthorized("USER_NOT_FOUND", "User no longer exists");
+  }
+
+  if (user.accountStatus === "SUSPENDED" || user.accountStatus === "INACTIVE") {
+    throw ApiError.forbidden("ACCOUNT_DISABLED", "Account is disabled");
+  }
+
+  if (user.role === "PHYSIOTHERAPIST" && user.physiotherapist?.verificationStatus !== "VERIFIED") {
+    throw ApiError.forbidden("NOT_VERIFIED", "Physiotherapist account pending verification");
+  }
+
+  return generateTokens(user, userAgent, ipAddress);
+}
+
+export async function logout(refreshToken?: string): Promise<void> {
+  if (refreshToken) {
+    const validation = await validateRefreshToken(refreshToken);
+    if (validation) {
+      await revokeRefreshToken(validation.tokenId);
+    }
+  }
+}
+
+export async function logoutAll(userId: string): Promise<void> {
+  await revokeAllUserRefreshTokens(userId);
+}
+
+export async function getCurrentUser(userId: string): Promise<UserWithProfile | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: {
+      patient: { select: { id: true } },
+      physiotherapist: { select: { id: true, verificationStatus: true } },
+    },
+  });
+
+  if (!user) return null;
+
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    clinicId: user.clinicId,
+    accountStatus: user.accountStatus,
+    patient: user.patient,
+    physiotherapist: user.physiotherapist,
+  };
+}

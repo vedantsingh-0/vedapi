@@ -3,6 +3,8 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
+import authRoutes from "./modules/auth/routes/auth.js";
+import { errorHandler } from "./common/middleware/error-handler.js";
 
 const app = express();
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
@@ -21,21 +23,13 @@ app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
+app.use("/api/auth", authRoutes);
+
 app.use((_req, res) => {
   res.status(404).json({ error: "Not Found" });
 });
 
-app.use(
-  (
-    err: Error,
-    _req: express.Request,
-    res: express.Response,
-    _next: express.NextFunction,
-  ) => {
-    console.error(err);
-    res.status(500).json({ error: "Internal Server Error" });
-  },
-);
+app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`API server running on http://localhost:${PORT}`);
