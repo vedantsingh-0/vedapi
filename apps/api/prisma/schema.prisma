@@ -106,13 +106,15 @@ model Patient {
   emergencyContactName     String?
   emergencyContactPhone    String?
   emergencyContactRelation String?
+  medicalHistory           String?
   notes                    String?
   isActive                 Boolean   @default(true)
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
 
-  clinic Clinic? @relation(fields: [clinicId], references: [id], onDelete: Restrict)
-  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  clinic    Clinic?          @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  user      User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  addresses PatientAddress[]
 
   @@index([clinicId])
   @@index([userId])
@@ -120,6 +122,29 @@ model Patient {
   @@index([phone])
   @@index([isActive])
   @@map("patients")
+}
+
+model PatientAddress {
+  id           String   @id @default(cuid())
+  patientId    String
+  label        String
+  addressLine1 String
+  addressLine2 String?
+  locality     String?
+  city         String
+  state        String
+  postalCode   String
+  latitude     Float?
+  longitude    Float?
+  isDefault    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@index([patientId])
+  @@index([isDefault])
+  @@map("patient_addresses")
 }
 
 model Physiotherapist {
