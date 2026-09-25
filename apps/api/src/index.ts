@@ -5,6 +5,7 @@ import helmet from "helmet";
 import morgan from "morgan";
 import authRoutes from "./modules/auth/routes/auth.js";
 import patientRoutes from "./modules/patient/routes/patient.js";
+import physiotherapistRoutes from "./modules/physiotherapist/routes/physiotherapist.js";
 import { errorHandler } from "./common/middleware/error-handler.js";
 
 const app = express();
@@ -26,6 +27,7 @@ app.get("/api/health", (_req, res) => {
 
 app.use("/api/auth", authRoutes);
 app.use("/api/patients", patientRoutes);
+app.use("/api/physiotherapists", physiotherapistRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: "Not Found" });

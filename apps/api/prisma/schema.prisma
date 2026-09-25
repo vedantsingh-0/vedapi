@@ -12,6 +12,7 @@ enum Role {
   PHYSIOTHERAPIST
   RECEPTIONIST
   PATIENT
+  PLATFORM_ADMIN
 }
 
 enum AccountStatus {
@@ -148,23 +149,25 @@ model PatientAddress {
 }
 
 model Physiotherapist {
-  id                 String             @id @default(cuid())
-  clinicId           String?
-  userId             String             @unique
-  displayName        String
-  bio                String?
-  qualification      String?
-  institution        String?
-  graduationYear     Int?
-  yearsOfExperience  Int?               @default(0)
-  specialization     String?
-  licenseNumber      String?            @unique
-  verificationStatus VerificationStatus @default(PENDING)
-  verificationNotes  String?
-  verifiedAt         DateTime?
-  isActive           Boolean            @default(true)
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
+  id                      String             @id @default(cuid())
+  clinicId                String?
+  userId                  String             @unique
+  displayName             String
+  bio                     String?
+  qualification           String?
+  institution             String?
+  graduationYear          Int?
+  yearsOfExperience       Int?               @default(0)
+  specialization          String?
+  licenseNumber           String?            @unique
+  consultationDescription String?
+  avatarUrl               String?
+  verificationStatus      VerificationStatus @default(PENDING)
+  verificationNotes       String?
+  verifiedAt              DateTime?
+  isActive                Boolean            @default(true)
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
 
   clinic Clinic? @relation(fields: [clinicId], references: [id], onDelete: Restrict)
   user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)

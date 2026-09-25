@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { ApiError } from "../../../common/errors/api-error.js";
 
-export type Role = "CLINIC_ADMIN" | "PHYSIOTHERAPIST" | "RECEPTIONIST" | "PATIENT";
+export type Role = "CLINIC_ADMIN" | "PHYSIOTHERAPIST" | "RECEPTIONIST" | "PATIENT" | "PLATFORM_ADMIN";
 
 export function authorize(...allowedRoles: Role[]) {
   return (req: Request, _res: Response, next: NextFunction): void => {
@@ -28,6 +28,12 @@ export function requireClinicAccess(req: Request, _res: Response, next: NextFunc
   }
 
   const { role, clinicId } = req.user;
+
+  // PLATFORM_ADMIN has platform-level access, no clinic required
+  if (role === "PLATFORM_ADMIN") {
+    next();
+    return;
+  }
 
   if (role === "CLINIC_ADMIN" || role === "RECEPTIONIST") {
     if (!clinicId) {
