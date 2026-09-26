@@ -35,6 +35,11 @@ enum Gender {
   PREFER_NOT_TO_SAY
 }
 
+enum VisitType {
+  HOME_VISIT
+  CLINIC_VISIT
+}
+
 model Clinic {
   id         String   @id @default(cuid())
   name       String
@@ -169,8 +174,11 @@ model Physiotherapist {
   createdAt               DateTime           @default(now())
   updatedAt               DateTime           @updatedAt
 
-  clinic Clinic? @relation(fields: [clinicId], references: [id], onDelete: Restrict)
-  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clinic       Clinic?                    @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  user         User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialties  PhysiotherapistSpecialty[]
+  services     PhysiotherapistService[]
+  serviceAreas ServiceArea[]
 
   @@index([clinicId])
   @@index([userId])
@@ -178,6 +186,95 @@ model Physiotherapist {
   @@index([verificationStatus])
   @@index([isActive])
   @@map("physiotherapists")
+}
+
+model Specialty {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  physiotherapists PhysiotherapistSpecialty[]
+
+  @@index([slug])
+  @@index([isActive])
+  @@map("specialties")
+}
+
+model PhysiotherapistSpecialty {
+  id                String   @id @default(cuid())
+  physiotherapistId String
+  specialtyId       String
+  createdAt         DateTime @default(now())
+
+  physiotherapist Physiotherapist @relation(fields: [physiotherapistId], references: [id], onDelete: Cascade)
+  specialty       Specialty       @relation(fields: [specialtyId], references: [id], onDelete: Cascade)
+
+  @@unique([physiotherapistId, specialtyId])
+  @@index([physiotherapistId])
+  @@index([specialtyId])
+  @@map("physiotherapist_specialties")
+}
+
+model Service {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  slug        String    @unique
+  description String?
+  visitType   VisitType
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  physiotherapists PhysiotherapistService[]
+
+  @@index([slug])
+  @@index([visitType])
+  @@index([isActive])
+  @@map("services")
+}
+
+model PhysiotherapistService {
+  id                String   @id @default(cuid())
+  physiotherapistId String
+  serviceId         String
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  physiotherapist Physiotherapist @relation(fields: [physiotherapistId], references: [id], onDelete: Cascade)
+  service         Service         @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([physiotherapistId, serviceId])
+  @@index([physiotherapistId])
+  @@index([serviceId])
+  @@index([isActive])
+  @@map("physiotherapist_services")
+}
+
+model ServiceArea {
+  id                String   @id @default(cuid())
+  physiotherapistId String
+  name              String
+  city              String
+  state             String
+  postalCode        String?
+  latitude          Float?
+  longitude         Float?
+  radiusKm          Float    @default(10)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  physiotherapist Physiotherapist @relation(fields: [physiotherapistId], references: [id], onDelete: Cascade)
+
+  @@index([physiotherapistId])
+  @@index([city, state])
+  @@index([isActive])
+  @@map("service_areas")
 }
 
 model RefreshToken {

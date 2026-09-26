@@ -6,6 +6,9 @@ import morgan from "morgan";
 import authRoutes from "./modules/auth/routes/auth.js";
 import patientRoutes from "./modules/patient/routes/patient.js";
 import physiotherapistRoutes from "./modules/physiotherapist/routes/physiotherapist.js";
+import specialtyRoutes from "./modules/specialty/routes/specialty.js";
+import serviceRoutes from "./modules/service/routes/service.js";
+import serviceAreaRoutes from "./modules/service-area/routes/service-area.js";
 import { errorHandler } from "./common/middleware/error-handler.js";
 
 const app = express();
@@ -28,6 +31,9 @@ app.get("/api/health", (_req, res) => {
 app.use("/api/auth", authRoutes);
 app.use("/api/patients", patientRoutes);
 app.use("/api/physiotherapists", physiotherapistRoutes);
+app.use("/api/specialties", specialtyRoutes);
+app.use("/api/services", serviceRoutes);
+app.use("/api/service-areas", serviceAreaRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: "Not Found" });
