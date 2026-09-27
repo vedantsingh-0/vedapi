@@ -40,6 +40,23 @@ enum VisitType {
   CLINIC_VISIT
 }
 
+enum DayOfWeek {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum AvailabilityExceptionType {
+  LEAVE
+  HOLIDAY
+  BLOCKED
+  UNAVAILABLE
+}
+
 model Clinic {
   id         String   @id @default(cuid())
   name       String
@@ -174,11 +191,13 @@ model Physiotherapist {
   createdAt               DateTime           @default(now())
   updatedAt               DateTime           @updatedAt
 
-  clinic       Clinic?                    @relation(fields: [clinicId], references: [id], onDelete: Restrict)
-  user         User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  specialties  PhysiotherapistSpecialty[]
-  services     PhysiotherapistService[]
-  serviceAreas ServiceArea[]
+  clinic                 Clinic?                    @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  user                   User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialties            PhysiotherapistSpecialty[]
+  services               PhysiotherapistService[]
+  serviceAreas           ServiceArea[]
+  availabilitySlots      AvailabilitySlot[]
+  availabilityExceptions AvailabilityException[]
 
   @@index([clinicId])
   @@index([userId])
@@ -293,4 +312,44 @@ model RefreshToken {
   @@index([tokenHash])
   @@index([expiresAt])
   @@map("refresh_tokens")
+}
+
+model AvailabilitySlot {
+  id                String    @id @default(cuid())
+  physiotherapistId String
+  dayOfWeek         DayOfWeek
+  startTime         String // HH:mm format (24-hour)
+  endTime           String // HH:mm format (24-hour)
+  isActive          Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  physiotherapist Physiotherapist @relation(fields: [physiotherapistId], references: [id], onDelete: Cascade)
+
+  @@unique([physiotherapistId, dayOfWeek, startTime, endTime])
+  @@index([physiotherapistId])
+  @@index([dayOfWeek])
+  @@index([isActive])
+  @@map("availability_slots")
+}
+
+model AvailabilityException {
+  id                String                    @id @default(cuid())
+  physiotherapistId String
+  date              DateTime // Date only (timezone-naive, stored at midnight UTC)
+  startTime         String? // HH:mm format (24-hour), null = full day
+  endTime           String? // HH:mm format (24-hour), null = full day
+  type              AvailabilityExceptionType
+  reason            String?
+  isActive          Boolean                   @default(true)
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+
+  physiotherapist Physiotherapist @relation(fields: [physiotherapistId], references: [id], onDelete: Cascade)
+
+  @@unique([physiotherapistId, date, startTime, endTime])
+  @@index([physiotherapistId])
+  @@index([date])
+  @@index([isActive])
+  @@map("availability_exceptions")
 }
