@@ -57,6 +57,18 @@ enum AvailabilityExceptionType {
   UNAVAILABLE
 }
 
+enum BookingStatus {
+  REQUESTED
+  ACCEPTED
+  CONFIRMED
+  DECLINED
+  CANCELLED
+  RESCHEDULED
+  NO_SHOW
+  COMPLETED
+  EXPIRED
+}
+
 model Clinic {
   id         String   @id @default(cuid())
   name       String
@@ -77,6 +89,7 @@ model Clinic {
   users            User[]
   patients         Patient[]
   physiotherapists Physiotherapist[]
+  bookings         Booking[]
 
   @@index([slug])
   @@index([email])
@@ -138,6 +151,7 @@ model Patient {
   clinic    Clinic?          @relation(fields: [clinicId], references: [id], onDelete: Restrict)
   user      User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
   addresses PatientAddress[]
+  bookings  Booking[]
 
   @@index([clinicId])
   @@index([userId])
@@ -163,7 +177,8 @@ model PatientAddress {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  patient Patient @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patient  Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  bookings Booking[]
 
   @@index([patientId])
   @@index([isDefault])
@@ -198,6 +213,7 @@ model Physiotherapist {
   serviceAreas           ServiceArea[]
   availabilitySlots      AvailabilitySlot[]
   availabilityExceptions AvailabilityException[]
+  bookings               Booking[]
 
   @@index([clinicId])
   @@index([userId])
@@ -249,6 +265,7 @@ model Service {
   updatedAt   DateTime  @updatedAt
 
   physiotherapists PhysiotherapistService[]
+  bookings         Booking[]
 
   @@index([slug])
   @@index([visitType])
@@ -352,4 +369,57 @@ model AvailabilityException {
   @@index([date])
   @@index([isActive])
   @@map("availability_exceptions")
+}
+
+model Booking {
+  id                 String        @id @default(cuid())
+  patientId          String
+  physiotherapistId  String
+  serviceId          String
+  patientAddressId   String?
+  clinicId           String?
+  visitType          VisitType
+  scheduledStart     DateTime
+  scheduledEnd       DateTime
+  durationMinutes    Int
+  status             BookingStatus @default(REQUESTED)
+  patientNotes       String?
+  bookingNotes       String?
+  cancellationReason String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  patient         Patient                @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  physiotherapist Physiotherapist        @relation(fields: [physiotherapistId], references: [id], onDelete: Restrict)
+  service         Service                @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  patientAddress  PatientAddress?        @relation(fields: [patientAddressId], references: [id], onDelete: SetNull)
+  clinic          Clinic?                @relation(fields: [clinicId], references: [id], onDelete: SetNull)
+  statusHistory   BookingStatusHistory[]
+
+  @@index([patientId])
+  @@index([physiotherapistId])
+  @@index([serviceId])
+  @@index([clinicId])
+  @@index([scheduledStart])
+  @@index([status])
+  @@index([patientId, status])
+  @@index([physiotherapistId, status])
+  @@index([physiotherapistId, scheduledStart, scheduledEnd])
+  @@map("bookings")
+}
+
+model BookingStatusHistory {
+  id              String         @id @default(cuid())
+  bookingId       String
+  fromStatus      BookingStatus?
+  toStatus        BookingStatus
+  changedByUserId String?
+  note            String?
+  createdAt       DateTime       @default(now())
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([changedByUserId])
+  @@map("booking_status_history")
 }
