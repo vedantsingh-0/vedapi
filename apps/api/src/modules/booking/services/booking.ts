@@ -965,8 +965,91 @@ export async function acceptBooking(
   params: BookingIdParam,
   reqUser: { sub: string; role: string; clinicId: string | null }
 ): Promise<BookingOutput> {
-  // TODO: Implement
-  throw new Error("Not implemented");
+  // Only physiotherapists can accept bookings
+  const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
+
+  // Fetch the booking with necessary details
+  const booking = await prisma.booking.findUnique({
+    where: { id: params.id },
+    select: {
+      id: true,
+      physiotherapistId: true,
+      status: true,
+      scheduledStart: true,
+      scheduledEnd: true,
+      durationMinutes: true,
+    },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  // Verify the booking belongs to this physiotherapist
+  if (booking.physiotherapistId !== physiotherapistId) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot accept another physiotherapist's booking");
+  }
+
+  // Verify booking is in REQUESTED status
+  if (booking.status !== "REQUESTED") {
+    throw ApiError.badRequest(
+      "INVALID_STATUS",
+      `Cannot accept booking with status ${booking.status}. Only REQUESTED bookings can be accepted.`
+    );
+  }
+
+  // Re-check availability using existing availability module
+  const scheduledDate = booking.scheduledStart.toISOString().split("T")[0];
+  const scheduledTime = booking.scheduledStart.toTimeString().slice(0, 5);
+  const availabilityCheck = await checkAvailability({
+    date: scheduledDate,
+    startTime: scheduledTime,
+    durationMinutes: booking.durationMinutes,
+  });
+
+  if (!availabilityCheck.available) {
+    throw ApiError.conflict("NOT_AVAILABLE", "Physiotherapist is no longer available at the requested time");
+  }
+
+  // Re-check for double-booking conflicts
+  await checkBookingConflict(physiotherapistId, booking.scheduledStart, booking.scheduledEnd);
+
+  // Perform acceptance in a transaction
+  const updatedBooking = await prisma.$transaction(async (tx) => {
+    // Double-check status hasn't changed (race condition protection)
+    const currentBooking = await tx.booking.findUnique({
+      where: { id: params.id },
+      select: { status: true },
+    });
+
+    if (!currentBooking || currentBooking.status !== "REQUESTED") {
+      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot accept");
+    }
+
+    // Update booking status to ACCEPTED
+    const booking = await tx.booking.update({
+      where: { id: params.id },
+      data: {
+        status: "ACCEPTED",
+      },
+    });
+
+    // Create status history record
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: params.id,
+        fromStatus: "REQUESTED",
+        toStatus: "ACCEPTED",
+        changedByUserId: reqUser.sub,
+        note: "Booking accepted by physiotherapist",
+      },
+    });
+
+    return booking;
+  });
+
+  // Return the booking with relations
+  return getBookingById(params, reqUser);
 }
 
 export async function declineBooking(
@@ -974,6 +1057,68 @@ export async function declineBooking(
   input: { reason?: string | null },
   reqUser: { sub: string; role: string; clinicId: string | null }
 ): Promise<BookingOutput> {
-  // TODO: Implement
-  throw new Error("Not implemented");
+  // Only physiotherapists can decline bookings
+  const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
+
+  // Fetch the booking
+  const booking = await prisma.booking.findUnique({
+    where: { id: params.id },
+    select: {
+      id: true,
+      physiotherapistId: true,
+      status: true,
+    },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  // Verify the booking belongs to this physiotherapist
+  if (booking.physiotherapistId !== physiotherapistId) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot decline another physiotherapist's booking");
+  }
+
+  // Verify booking is in REQUESTED status
+  if (booking.status !== "REQUESTED") {
+    throw ApiError.badRequest(
+      "INVALID_STATUS",
+      `Cannot decline booking with status ${booking.status}. Only REQUESTED bookings can be declined.`
+    );
+  }
+
+  // Perform decline in a transaction
+  await prisma.$transaction(async (tx) => {
+    // Double-check status hasn't changed (race condition protection)
+    const currentBooking = await tx.booking.findUnique({
+      where: { id: params.id },
+      select: { status: true },
+    });
+
+    if (!currentBooking || currentBooking.status !== "REQUESTED") {
+      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot decline");
+    }
+
+    // Update booking status to DECLINED
+    await tx.booking.update({
+      where: { id: params.id },
+      data: {
+        status: "DECLINED",
+      },
+    });
+
+    // Create status history record
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: params.id,
+        fromStatus: "REQUESTED",
+        toStatus: "DECLINED",
+        changedByUserId: reqUser.sub,
+        note: input.reason ?? "Booking declined by physiotherapist",
+      },
+    });
+  });
+
+  // Return the booking with relations
+  return getBookingById(params, reqUser);
 }
