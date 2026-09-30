@@ -10,6 +10,7 @@ import specialtyRoutes from "./modules/specialty/routes/specialty.js";
 import serviceRoutes from "./modules/service/routes/service.js";
 import serviceAreaRoutes from "./modules/service-area/routes/service-area.js";
 import availabilityRoutes from "./modules/availability/routes/availability.js";
+import bookingRoutes from "./modules/booking/routes/booking.js";
 import { errorHandler } from "./common/middleware/error-handler.js";
 
 const app = express();
@@ -36,6 +37,7 @@ app.use("/api/specialties", specialtyRoutes);
 app.use("/api/services", serviceRoutes);
 app.use("/api/service-areas", serviceAreaRoutes);
 app.use("/api/availability", availabilityRoutes);
+app.use("/api/bookings", bookingRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: "Not Found" });
