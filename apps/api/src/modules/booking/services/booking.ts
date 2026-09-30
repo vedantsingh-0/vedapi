@@ -124,6 +124,201 @@ function isTimeOverlap(start1: number, end1: number, start2: number, end2: numbe
   return start1 < end2 && start2 < end1;
 }
 
+async function ensureBookingAccess(
+  reqUser: { sub: string; role: string; clinicId: string | null },
+  booking: {
+    patientId: string;
+    physiotherapistId: string;
+    clinicId: string | null;
+  },
+  allowPhysiotherapist: boolean = true
+): Promise<void> {
+  const { sub: userId, role, clinicId } = reqUser;
+
+  if (role === "PATIENT") {
+    const patient = await prisma.patient.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!patient || booking.patientId !== patient.id) {
+      throw ApiError.forbidden("FORBIDDEN", "Cannot access another patient's booking");
+    }
+    return;
+  }
+
+  if (role === "PHYSIOTHERAPIST" && allowPhysiotherapist) {
+    const physiotherapist = await prisma.physiotherapist.findUnique({
+      where: { userId },
+      select: { id: true, clinicId: true },
+    });
+    if (!physiotherapist || booking.physiotherapistId !== physiotherapist.id) {
+      throw ApiError.forbidden("FORBIDDEN", "Cannot access another physiotherapist's booking");
+    }
+    return;
+  }
+
+  if (role === "CLINIC_ADMIN" || role === "RECEPTIONIST") {
+    if (!clinicId || booking.clinicId !== clinicId) {
+      throw ApiError.forbidden("FORBIDDEN", "Booking not in your clinic");
+    }
+    return;
+  }
+
+  if (role === "PLATFORM_ADMIN") {
+    return;
+  }
+
+  throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
+}
+
+async function validateBookingAccess(
+  reqUser: { sub: string; role: string; clinicId: string | null },
+  bookingId: string
+): Promise<{
+  booking: {
+    id: string;
+    patientId: string;
+    physiotherapistId: string;
+    clinicId: string | null;
+    patient: {
+      id: string;
+      userId: string | null;
+    } | null;
+    physiotherapist: {
+      id: string;
+      userId: string;
+      clinicId: string | null;
+    } | null;
+  };
+}> {
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    select: {
+      id: true,
+      patientId: true,
+      physiotherapistId: true,
+      clinicId: true,
+      patient: { select: { id: true, userId: true } },
+      physiotherapist: { select: { id: true, userId: true, clinicId: true } },
+    },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  const { sub: userId, role, clinicId: userClinicId } = reqUser;
+
+  if (role === "PATIENT") {
+    if (booking.patient?.userId !== userId) {
+      throw ApiError.forbidden("FORBIDDEN", "Cannot access another patient's booking");
+    }
+  } else if (role === "PHYSIOTHERAPIST") {
+    if (booking.physiotherapist?.userId !== userId) {
+      throw ApiError.forbidden("FORBIDDEN", "Cannot access another physiotherapist's booking");
+    }
+  } else if (role === "CLINIC_ADMIN" || role === "RECEPTIONIST") {
+    if (!userClinicId || booking.clinicId !== userClinicId) {
+      throw ApiError.forbidden("FORBIDDEN", "Booking not in your clinic");
+    }
+  } else if (role === "PLATFORM_ADMIN") {
+    // Platform admin can access any booking
+  } else {
+    throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
+  }
+
+  return { booking };
+}
+
+async function validateBookingAccessForPhysiotherapist(
+  reqUser: { sub: string; role: string; clinicId: string | null },
+  bookingId: string
+): Promise<void> {
+  if (reqUser.role !== "PHYSIOTHERAPIST") {
+    throw ApiError.forbidden("FORBIDDEN", "Only physiotherapists can access this resource");
+  }
+
+  const physiotherapist = await prisma.physiotherapist.findUnique({
+    where: { userId: reqUser.sub },
+    select: { id: true },
+  });
+
+  if (!physiotherapist) {
+    throw ApiError.notFound("PHYSIOTHERAPIST_NOT_FOUND", "Physiotherapist profile not found");
+  }
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    select: { physiotherapistId: true },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  if (booking.physiotherapistId !== physiotherapist.id) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot access another physiotherapist's booking");
+  }
+}
+
+async function validateBookingAccessForPatient(
+  reqUser: { sub: string; role: string; clinicId: string | null },
+  bookingId: string
+): Promise<void> {
+  if (reqUser.role !== "PATIENT") {
+    throw ApiError.forbidden("FORBIDDEN", "Only patients can access this resource");
+  }
+
+  const patient = await prisma.patient.findUnique({
+    where: { userId: reqUser.sub },
+    select: { id: true },
+  });
+
+  if (!patient) {
+    throw ApiError.notFound("PATIENT_NOT_FOUND", "Patient profile not found");
+  }
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    select: { patientId: true },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  if (booking.patientId !== patient.id) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot access another patient's booking");
+  }
+}
+
+async function validateBookingAccessForClinic(
+  reqUser: { sub: string; role: string; clinicId: string | null },
+  bookingId: string
+): Promise<void> {
+  if (reqUser.role !== "CLINIC_ADMIN" && reqUser.role !== "RECEPTIONIST") {
+    throw ApiError.forbidden("FORBIDDEN", "Only clinic staff can access this resource");
+  }
+
+  const { clinicId } = reqUser;
+  if (!clinicId) {
+    throw ApiError.forbidden("FORBIDDEN", "User not associated with a clinic");
+  }
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    select: { clinicId: true },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  if (booking.clinicId !== clinicId) {
+    throw ApiError.forbidden("FORBIDDEN", "Booking not in your clinic");
+  }
+}
+
 async function validateBookingCreation(
   patientId: string,
   input: CreateBookingInput
@@ -430,16 +625,150 @@ export async function getPatientBookings(
   query: ListBookingsQuery,
   reqUser: { sub: string; role: string; clinicId: string | null }
 ): Promise<PaginatedBookings> {
-  // TODO: Implement
-  throw new Error("Not implemented");
+  const patientId = await getPatientIdFromUser(reqUser);
+
+  const where: any = { patientId };
+
+  if (query.status) {
+    where.status = query.status;
+  }
+
+  const page = query.page;
+  const limit = query.limit;
+  const skip = (page - 1) * limit;
+
+  const [bookings, total] = await Promise.all([
+    prisma.booking.findMany({
+      where,
+      include: {
+        patient: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+          },
+        },
+        physiotherapist: {
+          select: {
+            id: true,
+            displayName: true,
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+              },
+            },
+          },
+        },
+        service: {
+          select: {
+            id: true,
+            name: true,
+            visitType: true,
+          },
+        },
+        patientAddress: {
+          select: {
+            id: true,
+            label: true,
+            addressLine1: true,
+            addressLine2: true,
+            city: true,
+            state: true,
+            postalCode: true,
+          },
+        },
+        statusHistory: {
+          orderBy: { createdAt: "asc" },
+        },
+      },
+      orderBy: { scheduledStart: "desc" },
+      skip,
+      take: limit,
+    }),
+    prisma.booking.count({ where }),
+  ]);
+
+  return {
+    bookings: bookings.map((b) => ({
+      ...b,
+      statusHistory: getBookingStatusHistoryOutput(b.statusHistory),
+    })),
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit),
+  };
 }
 
 export async function getBookingById(
   params: BookingIdParam,
   reqUser: { sub: string; role: string; clinicId: string | null }
 ): Promise<BookingOutput> {
-  // TODO: Implement
-  throw new Error("Not implemented");
+  const { booking } = await validateBookingAccess(reqUser, params.id);
+
+  const bookingWithRelations = await prisma.booking.findUnique({
+    where: { id: params.id },
+    include: {
+      patient: {
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+          phone: true,
+        },
+      },
+      physiotherapist: {
+        select: {
+          id: true,
+          displayName: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              phone: true,
+            },
+          },
+        },
+      },
+      service: {
+        select: {
+          id: true,
+          name: true,
+          visitType: true,
+        },
+      },
+      patientAddress: {
+        select: {
+          id: true,
+          label: true,
+          addressLine1: true,
+          addressLine2: true,
+          city: true,
+          state: true,
+          postalCode: true,
+        },
+      },
+      statusHistory: {
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  });
+
+  if (!bookingWithRelations) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  return {
+    ...bookingWithRelations,
+    statusHistory: getBookingStatusHistoryOutput(bookingWithRelations.statusHistory),
+  };
 }
 
 export async function cancelBooking(
@@ -464,8 +793,172 @@ export async function getPhysiotherapistRequests(
   query: ListBookingsQuery,
   reqUser: { sub: string; role: string; clinicId: string | null }
 ): Promise<PaginatedBookings> {
-  // TODO: Implement
-  throw new Error("Not implemented");
+  const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
+
+  const where: any = {
+    physiotherapistId,
+    status: "REQUESTED",
+  };
+
+  const page = query.page;
+  const limit = query.limit;
+  const skip = (page - 1) * limit;
+
+  const [bookings, total] = await Promise.all([
+    prisma.booking.findMany({
+      where,
+      include: {
+        patient: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+          },
+        },
+        physiotherapist: {
+          select: {
+            id: true,
+            displayName: true,
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+              },
+            },
+          },
+        },
+        service: {
+          select: {
+            id: true,
+            name: true,
+            visitType: true,
+          },
+        },
+        patientAddress: {
+          select: {
+            id: true,
+            label: true,
+            addressLine1: true,
+            addressLine2: true,
+            city: true,
+            state: true,
+            postalCode: true,
+          },
+        },
+        statusHistory: {
+          orderBy: { createdAt: "asc" },
+        },
+      },
+      orderBy: { scheduledStart: "asc" },
+      skip,
+      take: limit,
+    }),
+    prisma.booking.count({ where }),
+  ]);
+
+  return {
+    bookings: bookings.map((b) => ({
+      ...b,
+      statusHistory: getBookingStatusHistoryOutput(b.statusHistory),
+    })),
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit),
+  };
+}
+
+export async function getPhysiotherapistAssignedBookings(
+  query: ListBookingsQuery,
+  reqUser: { sub: string; role: string; clinicId: string | null }
+): Promise<PaginatedBookings> {
+  const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
+
+  const where: any = {
+    physiotherapistId,
+    status: {
+      in: ["ACCEPTED", "CONFIRMED", "COMPLETED", "NO_SHOW", "RESCHEDULED"],
+    },
+  };
+
+  if (query.status) {
+    where.status = query.status;
+  }
+
+  const page = query.page;
+  const limit = query.limit;
+  const skip = (page - 1) * limit;
+
+  const [bookings, total] = await Promise.all([
+    prisma.booking.findMany({
+      where,
+      include: {
+        patient: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+          },
+        },
+        physiotherapist: {
+          select: {
+            id: true,
+            displayName: true,
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+              },
+            },
+          },
+        },
+        service: {
+          select: {
+            id: true,
+            name: true,
+            visitType: true,
+          },
+        },
+        patientAddress: {
+          select: {
+            id: true,
+            label: true,
+            addressLine1: true,
+            addressLine2: true,
+            city: true,
+            state: true,
+            postalCode: true,
+          },
+        },
+        statusHistory: {
+          orderBy: { createdAt: "asc" },
+        },
+      },
+      orderBy: { scheduledStart: "asc" },
+      skip,
+      take: limit,
+    }),
+    prisma.booking.count({ where }),
+  ]);
+
+  return {
+    bookings: bookings.map((b) => ({
+      ...b,
+      statusHistory: getBookingStatusHistoryOutput(b.statusHistory),
+    })),
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit),
+  };
 }
 
 export async function acceptBooking(
