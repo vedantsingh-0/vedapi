@@ -463,17 +463,137 @@ async function recordStatusHistory(
 }
 
 // ============================================
+// IDEMPOTENCY HELPERS
+// ============================================
+
+const IDEMPOTENCY_TTL_HOURS = 24;
+
+async function checkIdempotencyKey(
+  key: string,
+  userId: string
+): Promise<{ bookingId: string | null; status: string; responseBody: any } | null> {
+  const record = await prisma.idempotencyKey.findUnique({
+    where: {
+      key_userId: { key, userId },
+    },
+  });
+
+  if (!record) {
+    return null;
+  }
+
+  // Check if expired
+  if (record.expiresAt < new Date()) {
+    // Clean up expired key
+    await prisma.idempotencyKey.delete({ where: { id: record.id } });
+    return null;
+  }
+
+  return {
+    bookingId: record.bookingId,
+    status: record.status,
+    responseBody: record.responseBody,
+  };
+}
+
+async function createIdempotencyKey(
+  key: string,
+  userId: string,
+  requestBody: any
+): Promise<void> {
+  const expiresAt = new Date();
+  expiresAt.setHours(expiresAt.getHours() + IDEMPOTENCY_TTL_HOURS);
+
+  await prisma.idempotencyKey.create({
+    data: {
+      key,
+      userId,
+      requestBody,
+      status: "pending",
+      expiresAt,
+    },
+  });
+}
+
+async function completeIdempotencyKey(
+  key: string,
+  userId: string,
+  bookingId: string,
+  responseBody: any
+): Promise<void> {
+  await prisma.idempotencyKey.update({
+    where: {
+      key_userId: { key, userId },
+    },
+    data: {
+      bookingId,
+      responseBody,
+      status: "completed",
+    },
+  });
+}
+
+async function failIdempotencyKey(
+  key: string,
+  userId: string
+): Promise<void> {
+  await prisma.idempotencyKey.update({
+    where: {
+      key_userId: { key, userId },
+    },
+    data: {
+      status: "failed",
+    },
+  });
+}
+
+// ============================================
 // PUBLIC FUNCTION STUBS
 // ============================================
 
 export async function createBooking(
   input: CreateBookingInput,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
+  idempotencyKey?: string
 ): Promise<BookingOutput> {
   // Validate patient
   const patientId = await getPatientIdFromUser(reqUser);
 
-  // Parse date and time to create scheduledStart and scheduledEnd
+  // IDEMPOTENCY CHECK - only for patients creating bookings
+  if (idempotencyKey) {
+    const existing = await checkIdempotencyKey(idempotencyKey, reqUser.sub);
+
+    if (existing) {
+      if (existing.status === "completed" && existing.bookingId && existing.responseBody) {
+        // Return cached successful response
+        return existing.responseBody;
+      }
+
+      if (existing.status === "pending") {
+        // Concurrent request with same key - reject to prevent duplicate processing
+        throw ApiError.conflict(
+          "IDEMPOTENCY_CONFLICT",
+          "Request with this idempotency key is already being processed"
+        );
+      }
+
+      if (existing.status === "failed") {
+        // Previous attempt failed, allow retry by deleting the failed record
+        await prisma.idempotencyKey.delete({
+          where: {
+            key_userId: { key: idempotencyKey, userId: reqUser.sub },
+          },
+        });
+        // Continue with new request
+      }
+    }
+
+    // Create new idempotency key record for this request
+    await createIdempotencyKey(idempotencyKey, reqUser.sub, input);
+  }
+
+  try {
+    // Parse date and time to create scheduledStart and scheduledEnd
   const requestDate = new Date(input.date);
   const [startHours, startMinutes] = input.startTime.split(":").map(Number);
   const scheduledStart = new Date(requestDate);
@@ -615,10 +735,25 @@ export async function createBooking(
     throw ApiError.internal("BOOKING_NOT_FOUND", "Booking created but not found");
   }
 
-  return {
+  const response = {
     ...bookingWithRelations,
     statusHistory: getBookingStatusHistoryOutput(bookingWithRelations.statusHistory),
   };
+
+  // Complete idempotency key if provided
+  if (idempotencyKey) {
+    await completeIdempotencyKey(idempotencyKey, reqUser.sub, result.id, response);
+  }
+
+  return response;
+} catch (error) {
+  // Mark idempotency key as failed on error
+  if (idempotencyKey) {
+    await failIdempotencyKey(idempotencyKey, reqUser.sub);
+  }
+  throw error;
+}
+
 }
 
 export async function getPatientBookings(
@@ -1049,6 +1184,241 @@ export async function acceptBooking(
   });
 
   // Return the booking with relations
+  return getBookingById(params, reqUser);
+}
+
+/**
+ * REQUESTED → EXPIRED
+ * Can be called by a background job or admin to expire stale booking requests.
+ * Only platform admin or the system can expire bookings.
+ */
+export async function expireBooking(
+  params: BookingIdParam,
+  reqUser: { sub: string; role: string; clinicId: string | null }
+): Promise<BookingOutput> {
+  if (reqUser.role !== "PLATFORM_ADMIN") {
+    throw ApiError.forbidden("FORBIDDEN", "Only platform admin can expire bookings");
+  }
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: params.id },
+    select: { id: true, status: true },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  if (booking.status !== "REQUESTED") {
+    throw ApiError.badRequest(
+      "INVALID_STATUS",
+      `Cannot expire booking with status ${booking.status}. Only REQUESTED bookings can be expired.`
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const currentBooking = await tx.booking.findUnique({
+      where: { id: params.id },
+      select: { status: true },
+    });
+
+    if (!currentBooking || currentBooking.status !== "REQUESTED") {
+      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot expire");
+    }
+
+    await tx.booking.update({
+      where: { id: params.id },
+      data: { status: "EXPIRED" },
+    });
+
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: params.id,
+        fromStatus: "REQUESTED",
+        toStatus: "EXPIRED",
+        changedByUserId: reqUser.sub,
+        note: "Booking expired (automated or admin action)",
+      },
+    });
+  });
+
+  return getBookingById(params, reqUser);
+}
+
+/**
+ * ACCEPTED → CONFIRMED
+ * Physiotherapist confirms the booking (e.g., after verifying patient details).
+ */
+export async function confirmBooking(
+  params: BookingIdParam,
+  reqUser: { sub: string; role: string; clinicId: string | null }
+): Promise<BookingOutput> {
+  const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: params.id },
+    select: { id: true, physiotherapistId: true, status: true },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  if (booking.physiotherapistId !== physiotherapistId) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot confirm another physiotherapist's booking");
+  }
+
+  if (booking.status !== "ACCEPTED") {
+    throw ApiError.badRequest(
+      "INVALID_STATUS",
+      `Cannot confirm booking with status ${booking.status}. Only ACCEPTED bookings can be confirmed.`
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const currentBooking = await tx.booking.findUnique({
+      where: { id: params.id },
+      select: { status: true },
+    });
+
+    if (!currentBooking || currentBooking.status !== "ACCEPTED") {
+      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot confirm");
+    }
+
+    await tx.booking.update({
+      where: { id: params.id },
+      data: { status: "CONFIRMED" },
+    });
+
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: params.id,
+        fromStatus: "ACCEPTED",
+        toStatus: "CONFIRMED",
+        changedByUserId: reqUser.sub,
+        note: "Booking confirmed by physiotherapist",
+      },
+    });
+  });
+
+  return getBookingById(params, reqUser);
+}
+
+/**
+ * CONFIRMED → NO_SHOW
+ * Physiotherapist marks patient as no-show.
+ */
+export async function markNoShow(
+  params: BookingIdParam,
+  reqUser: { sub: string; role: string; clinicId: string | null }
+): Promise<BookingOutput> {
+  const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: params.id },
+    select: { id: true, physiotherapistId: true, status: true },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  if (booking.physiotherapistId !== physiotherapistId) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot mark no-show for another physiotherapist's booking");
+  }
+
+  if (booking.status !== "CONFIRMED") {
+    throw ApiError.badRequest(
+      "INVALID_STATUS",
+      `Cannot mark no-show for booking with status ${booking.status}. Only CONFIRMED bookings can be marked as NO_SHOW.`
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const currentBooking = await tx.booking.findUnique({
+      where: { id: params.id },
+      select: { status: true },
+    });
+
+    if (!currentBooking || currentBooking.status !== "CONFIRMED") {
+      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot mark no-show");
+    }
+
+    await tx.booking.update({
+      where: { id: params.id },
+      data: { status: "NO_SHOW" },
+    });
+
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: params.id,
+        fromStatus: "CONFIRMED",
+        toStatus: "NO_SHOW",
+        changedByUserId: reqUser.sub,
+        note: "Patient did not show up for appointment",
+      },
+    });
+  });
+
+  return getBookingById(params, reqUser);
+}
+
+/**
+ * CONFIRMED → COMPLETED
+ * Physiotherapist marks booking as completed after the session.
+ */
+export async function completeBooking(
+  params: BookingIdParam,
+  reqUser: { sub: string; role: string; clinicId: string | null }
+): Promise<BookingOutput> {
+  const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
+
+  const booking = await prisma.booking.findUnique({
+    where: { id: params.id },
+    select: { id: true, physiotherapistId: true, status: true },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  if (booking.physiotherapistId !== physiotherapistId) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot complete another physiotherapist's booking");
+  }
+
+  if (booking.status !== "CONFIRMED") {
+    throw ApiError.badRequest(
+      "INVALID_STATUS",
+      `Cannot complete booking with status ${booking.status}. Only CONFIRMED bookings can be completed.`
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const currentBooking = await tx.booking.findUnique({
+      where: { id: params.id },
+      select: { status: true },
+    });
+
+    if (!currentBooking || currentBooking.status !== "CONFIRMED") {
+      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot complete");
+    }
+
+    await tx.booking.update({
+      where: { id: params.id },
+      data: { status: "COMPLETED" },
+    });
+
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: params.id,
+        fromStatus: "CONFIRMED",
+        toStatus: "COMPLETED",
+        changedByUserId: reqUser.sub,
+        note: "Booking completed by physiotherapist",
+      },
+    });
+  });
+
   return getBookingById(params, reqUser);
 }
 

@@ -423,3 +423,20 @@ model BookingStatusHistory {
   @@index([changedByUserId])
   @@map("booking_status_history")
 }
+
+model IdempotencyKey {
+  id           String   @id @default(cuid())
+  key          String
+  userId       String
+  bookingId    String?
+  requestBody  Json
+  responseBody Json?
+  status       String   @default("pending") // pending, completed, failed
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
+  @@unique([key, userId])
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}

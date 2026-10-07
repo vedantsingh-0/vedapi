@@ -29,7 +29,8 @@ function getReqUser(req: Request): { sub: string; role: string; clinicId: string
 export async function createBookingController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const booking = await createBooking(req.body, reqUser);
+    const idempotencyKey = req.headers["idempotency-key"] as string | undefined;
+    const booking = await createBooking(req.body, reqUser, idempotencyKey);
     res.status(201).json({ booking });
   } catch (error) {
     next(error);
