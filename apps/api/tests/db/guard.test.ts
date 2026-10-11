@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
-import { assertTestDatabaseUrl, resolveTestDatabaseUrl } from "../helpers/test-db-guard";
+import { assertTestDatabaseUrl, resolveTestDatabaseUrl } from "../helpers/test-db-guard.js";
 
 /**
  * Stage 0 safety-gate demonstration:

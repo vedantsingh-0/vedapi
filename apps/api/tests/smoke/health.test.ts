@@ -3,7 +3,7 @@ import request from "supertest";
 // Importing the app executes src/index.ts (dotenv, helmet, routes, listen on
 // PORT=0 set by the vitest env). The health contract is the existing one:
 // GET /api/health -> 200 { status: "ok", timestamp: <ISO-8601> }
-import app from "../../src/index";
+import app from "../../src/index.js";
 
 describe("GET /api/health (existing contract)", () => {
   it("returns 200 with status ok and an ISO-8601 timestamp", async () => {

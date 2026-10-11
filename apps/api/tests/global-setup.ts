@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { resolveTestDatabaseUrl } from "./helpers/test-db-guard";
+import { resolveTestDatabaseUrl } from "./helpers/test-db-guard.js";
 
 /**
  * Vitest global setup (Stage 0):

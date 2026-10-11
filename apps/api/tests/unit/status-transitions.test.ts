@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ApiError } from "../../src/common/errors/api-error";
+import { ApiError } from "../../src/common/errors/api-error.js";
 import {
   getAllowedHomeVisitTransitions,
   isTerminalHomeVisitStatus,
   isValidHomeVisitTransition,
   validateHomeVisitTransition,
   type HomeVisitStatus,
-} from "../../src/modules/home-visit/services/status-transitions";
+} from "../../src/modules/home-visit/services/status-transitions.js";
 
 /**
  * Stage 0 Task-8 regression preservation (unit level, no database):

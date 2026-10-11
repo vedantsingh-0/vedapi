@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import "dotenv/config";
-import { resolveTestDatabaseUrl } from "./tests/helpers/test-db-guard";
+import { resolveTestDatabaseUrl } from "./tests/helpers/test-db-guard.js";
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 

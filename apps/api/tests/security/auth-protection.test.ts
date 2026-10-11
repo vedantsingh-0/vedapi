@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import request from "supertest";
-import app from "../../src/index";
+import app from "../../src/index.js";
 
 /**
  * Stage 0 authentication-protection smoke tests.
