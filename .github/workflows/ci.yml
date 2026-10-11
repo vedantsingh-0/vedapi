@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: physioflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Hard test-database guard (tests/helpers/test-db-guard.ts) refuses
+      # any target that is not localhost .../physioflow_test.
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/physioflow_test
+      JWT_SECRET: ci-only-access-secret-not-a-real-secret
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-not-a-real-secret
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prisma generate
+        working-directory: apps/api
+        run: npx prisma generate
+
+      - name: Prisma validate
+        working-directory: apps/api
+        run: npx prisma validate
+
+      - name: Typecheck (all workspaces)
+        run: npm run typecheck
+
+      - name: Build (all workspaces)
+        run: npm run build
+
+      - name: Lint (informational while pre-existing debt exists)
+        working-directory: apps/api
+        continue-on-error: true
+        # TEMPORARY — 86 pre-existing ESLint errors are documented for a
+        # dedicated lint-debt remediation stage (39 no-explicit-any,
+        # 27 consistent-type-imports, 19 no-unused-vars, 1 no-namespace).
+        # No rules are disabled or weakened; the results stay visible on
+        # every run, and this step must become blocking once the debt is 0.
+        run: npm run lint
+
+      - name: Tests (guarded dedicated test database)
+        working-directory: apps/api
+        run: npm test
