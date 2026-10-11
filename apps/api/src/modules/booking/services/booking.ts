@@ -1146,8 +1146,9 @@ export async function acceptBooking(
     throw ApiError.conflict("NOT_AVAILABLE", "Physiotherapist is no longer available at the requested time");
   }
 
-  // Re-check for double-booking conflicts
-  await checkBookingConflict(physiotherapistId, booking.scheduledStart, booking.scheduledEnd);
+  // Re-check for double-booking conflicts (exclude this booking so it does not
+  // conflict with itself; other overlapping bookings are still detected)
+  await checkBookingConflict(physiotherapistId, booking.scheduledStart, booking.scheduledEnd, params.id);
 
   // Perform acceptance in a transaction
   const updatedBooking = await prisma.$transaction(async (tx) => {

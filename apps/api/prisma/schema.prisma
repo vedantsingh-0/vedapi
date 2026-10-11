@@ -395,6 +395,7 @@ model Booking {
   patientAddress  PatientAddress?        @relation(fields: [patientAddressId], references: [id], onDelete: SetNull)
   clinic          Clinic?                @relation(fields: [clinicId], references: [id], onDelete: SetNull)
   statusHistory   BookingStatusHistory[]
+  homeVisit       HomeVisit?
 
   @@index([patientId])
   @@index([physiotherapistId])
@@ -406,6 +407,18 @@ model Booking {
   @@index([physiotherapistId, status])
   @@index([physiotherapistId, scheduledStart, scheduledEnd])
   @@map("bookings")
+}
+
+enum HomeVisitStatus {
+  REQUESTED
+  ASSIGNED
+  ACCEPTED
+  ON_THE_WAY
+  ARRIVED
+  IN_SESSION
+  COMPLETED
+  CANCELLED
+  NO_SHOW
 }
 
 model BookingStatusHistory {
@@ -422,6 +435,51 @@ model BookingStatusHistory {
   @@index([bookingId])
   @@index([changedByUserId])
   @@map("booking_status_history")
+}
+
+model HomeVisit {
+  id                    String                   @id @default(cuid())
+  bookingId             String                   @unique
+  status                HomeVisitStatus          @default(REQUESTED)
+  assignedAt            DateTime?
+  acceptedAt            DateTime?
+  onTheWayAt            DateTime?
+  arrivedAt             DateTime?
+  sessionStartAt        DateTime?
+  sessionEndAt          DateTime?
+  completedAt           DateTime?
+  travelDistanceKm      Float?
+  travelDurationMinutes Int?
+  travelBufferMinutes   Int?
+  originLatitude        Float?
+  originLongitude       Float?
+  destinationLatitude   Float?
+  destinationLongitude  Float?
+  assignmentNotes       String?
+  cancellationReason    String?
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+  statusHistory         HomeVisitStatusHistory[]
+  booking               Booking                  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+  @@map("home_visits")
+}
+
+model HomeVisitStatusHistory {
+  id              String           @id @default(cuid())
+  homeVisitId     String
+  fromStatus      HomeVisitStatus?
+  toStatus        HomeVisitStatus
+  changedByUserId String?
+  note            String?
+  createdAt       DateTime         @default(now())
+  homeVisit       HomeVisit        @relation(fields: [homeVisitId], references: [id], onDelete: Cascade)
+
+  @@index([homeVisitId])
+  @@index([changedByUserId])
+  @@map("home_visit_status_history")
 }
 
 model IdempotencyKey {
