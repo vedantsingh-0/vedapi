@@ -12,7 +12,7 @@ import {
 } from "@/modules/patient/controllers/patient.js";
 import { validate } from "@/common/middleware/validate.js";
 import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorize } from "@/modules/auth/middleware/rbac.js";
+import { authorizeWithAudit } from "@/modules/auth/middleware/rbac.js";
 import {
   createPatientSchema,
   updatePatientSchema,
@@ -30,8 +30,13 @@ router.use(authenticate);
 
 // Patient records are accessible to patients (own records) and clinic staff /
 // physiotherapists (record-level authorization is enforced in the service
-// layer). PLATFORM_ADMIN is intentionally excluded until audit logging exists.
-const patientRoles = authorize("PATIENT", "CLINIC_ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST");
+// layer). PLATFORM_ADMIN remains DENIED. authorizeWithAudit records a
+// best-effort denial entry for disallowed roles (e.g. PLATFORM_ADMIN) WITHOUT
+// granting access.
+const patientRoles = authorizeWithAudit(
+  ["PATIENT", "CLINIC_ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST"],
+  { resourceType: "Patient", action: "PATIENT_ACCESS_DENIED" },
+);
 router.use(patientRoles);
 
 // Patient CRUD

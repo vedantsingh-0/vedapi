@@ -421,6 +421,24 @@ enum HomeVisitStatus {
   NO_SHOW
 }
 
+enum AuditAction {
+  PATIENT_VIEW
+  PATIENT_LIST
+  PATIENT_CREATE
+  PATIENT_UPDATE
+  PATIENT_ARCHIVE
+  PATIENT_ADDRESS_VIEW
+  PATIENT_ADDRESS_CREATE
+  PATIENT_ADDRESS_UPDATE
+  PATIENT_ADDRESS_DELETE
+  PATIENT_ACCESS_DENIED
+}
+
+enum AuditOutcome {
+  SUCCESS
+  FAILURE
+}
+
 model BookingStatusHistory {
   id              String         @id @default(cuid())
   bookingId       String
@@ -497,4 +515,25 @@ model IdempotencyKey {
   @@index([userId])
   @@index([expiresAt])
   @@map("idempotency_keys")
+}
+
+model PatientAuditLog {
+  id           String       @id @default(cuid())
+  actorUserId  String
+  actorRole    Role
+  action       AuditAction
+  outcome      AuditOutcome @default(SUCCESS)
+  resourceType String
+  resourceId   String?
+  clinicId     String?
+  requestId    String?
+  reason       String?
+  resultCount  Int?
+  createdAt    DateTime     @default(now())
+
+  @@index([actorUserId, createdAt])
+  @@index([resourceId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("patient_audit_logs")
 }

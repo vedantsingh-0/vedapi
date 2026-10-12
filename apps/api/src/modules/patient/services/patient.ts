@@ -1,6 +1,8 @@
 import { prisma } from "../../../db.js";
 import type { BookingStatus } from "@prisma/client";
 import { ApiError } from "../../../common/errors/api-error.js";
+import { AuditAction } from "@prisma/client";
+import { recordDenialAudit } from "../../audit/services/audit.js";
 import {
   CreatePatientInput,
   UpdatePatientInput,
@@ -143,6 +145,19 @@ async function ensurePatientAccess(
 
   // PLATFORM_ADMIN (and any other role): patient record access requires audit
   // logging, which is not yet implemented. Deny until then.
+  if (role === "PLATFORM_ADMIN") {
+    // Best-effort denial audit; failure never grants access (we always throw).
+    void recordDenialAudit({
+      actorUserId: userId,
+      actorRole: role,
+      action: AuditAction.PATIENT_ACCESS_DENIED,
+      resourceType: "Patient",
+      resourceId: patient.id,
+      clinicId: patient.clinicId,
+      requestId: null,
+      reason: null,
+    }).catch(() => undefined);
+  }
   throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
 }
 
@@ -175,6 +190,18 @@ export async function createPatient(
   } else {
     // PLATFORM_ADMIN (and any other role): patient creation policy is not yet
     // defined and requires audit logging. Deny until implemented.
+    if (reqUser.role === "PLATFORM_ADMIN") {
+      void recordDenialAudit({
+        actorUserId: reqUser.sub,
+        actorRole: reqUser.role,
+        action: AuditAction.PATIENT_ACCESS_DENIED,
+        resourceType: "Patient",
+        resourceId: null,
+        clinicId: reqUser.clinicId,
+        requestId: null,
+        reason: null,
+      }).catch(() => undefined);
+    }
     throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
   }
 
@@ -343,6 +370,18 @@ export async function listPatients(
     // PLATFORM_ADMIN (and any other role): an unrestricted patient list requires
     // audit logging, which is not yet implemented. Deny until then so a role
     // can never fall through to an unfiltered query.
+    if (reqUser.role === "PLATFORM_ADMIN") {
+      void recordDenialAudit({
+        actorUserId: reqUser.sub,
+        actorRole: reqUser.role,
+        action: AuditAction.PATIENT_LIST,
+        resourceType: "Patient",
+        resourceId: null,
+        clinicId: null,
+        requestId: null,
+        reason: null,
+      }).catch(() => undefined);
+    }
     throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
   }
 

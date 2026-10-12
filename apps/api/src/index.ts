@@ -13,6 +13,7 @@ import availabilityRoutes from "./modules/availability/routes/availability.js";
 import bookingRoutes from "./modules/booking/routes/booking.js";
 import homeVisitRoutes from "./modules/home-visit/routes/home-visit.js";
 import { errorHandler } from "./common/middleware/error-handler.js";
+import { correlationId } from "./common/middleware/correlation-id.js";
 
 const app = express();
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
@@ -26,6 +27,7 @@ app.use(
 );
 app.use(morgan("dev"));
 app.use(express.json());
+app.use(correlationId);
 
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });

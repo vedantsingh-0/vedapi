@@ -6,6 +6,7 @@ declare global {
   namespace Express {
     interface Request {
       user?: AccessTokenPayload;
+      id?: string; // per-request correlation id (set by correlationId middleware)
     }
   }
 }
