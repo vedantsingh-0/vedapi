@@ -12,6 +12,7 @@ import {
 } from "@/modules/patient/controllers/patient.js";
 import { validate } from "@/common/middleware/validate.js";
 import { authenticate } from "@/modules/auth/middleware/auth.js";
+import { authorize } from "@/modules/auth/middleware/rbac.js";
 import {
   createPatientSchema,
   updatePatientSchema,
@@ -26,6 +27,12 @@ const router = Router();
 
 // All patient routes require authentication
 router.use(authenticate);
+
+// Patient records are accessible to patients (own records) and clinic staff /
+// physiotherapists (record-level authorization is enforced in the service
+// layer). PLATFORM_ADMIN is intentionally excluded until audit logging exists.
+const patientRoles = authorize("PATIENT", "CLINIC_ADMIN", "RECEPTIONIST", "PHYSIOTHERAPIST");
+router.use(patientRoles);
 
 // Patient CRUD
 router.post("/", validate(createPatientSchema), createPatientController);

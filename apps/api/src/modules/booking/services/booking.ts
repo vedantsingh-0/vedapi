@@ -327,6 +327,21 @@ async function validateBookingCreation(
   service: { id: string; visitType: string; isActive: boolean };
   patientAddress: { id: string; patientId: string } | null;
 }> {
+  // Reject bookings for inactive/archived patients (server-side enforcement).
+  const patient = await prisma.patient.findUnique({
+    where: { id: patientId },
+    select: { id: true, isActive: true },
+  });
+  if (!patient) {
+    throw ApiError.notFound("PATIENT_NOT_FOUND", "Patient not found");
+  }
+  if (!patient.isActive) {
+    throw ApiError.badRequest(
+      "PATIENT_INACTIVE",
+      "Patient account is inactive/archived and cannot create bookings"
+    );
+  }
+
   // Validate physiotherapist exists and is active
   const physiotherapist = await prisma.physiotherapist.findUnique({
     where: { id: input.physiotherapistId },

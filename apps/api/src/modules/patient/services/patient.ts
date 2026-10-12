@@ -1,4 +1,5 @@
 import { prisma } from "../../../db.js";
+import type { BookingStatus } from "@prisma/client";
 import { ApiError } from "../../../common/errors/api-error.js";
 import {
   CreatePatientInput,
@@ -7,6 +8,24 @@ import {
   CreatePatientAddressInput,
   UpdatePatientAddressInput,
 } from "../schemas/patient.js";
+
+/**
+ * Booking statuses that establish a legitimate independent-physiotherapist ↔
+ * patient relationship for record access. Single source of truth used by BOTH
+ * ensurePatientAccess() (single-record) and listPatients() (list scoping) so the
+ * two paths cannot drift apart.
+ *
+ * Excluded (never grant access): DECLINED, CANCELLED, EXPIRED — the care
+ * relationship never materialized or was explicitly ended.
+ */
+const LINKED_BOOKING_STATUSES: BookingStatus[] = [
+  "REQUESTED",
+  "ACCEPTED",
+  "CONFIRMED",
+  "COMPLETED",
+  "NO_SHOW",
+  "RESCHEDULED",
+];
 
 export interface PatientWithAddresses {
   id: string;
@@ -68,10 +87,10 @@ async function getPatientWithAddresses(patientId: string): Promise<PatientWithAd
   };
 }
 
-function ensurePatientAccess(
+async function ensurePatientAccess(
   reqUser: { sub: string; role: string; clinicId: string | null },
   patient: PatientWithAddresses,
-): void {
+): Promise<void> {
   const { sub: userId, role, clinicId } = reqUser;
 
   if (role === "PATIENT") {
@@ -89,12 +108,41 @@ function ensurePatientAccess(
   }
 
   if (role === "PHYSIOTHERAPIST") {
-    if (clinicId && patient.clinicId !== clinicId) {
-      throw ApiError.forbidden("FORBIDDEN", "Patient not in your clinic");
+    // Clinic-affiliated physiotherapist: strict clinic scoping.
+    if (clinicId) {
+      if (patient.clinicId !== clinicId) {
+        throw ApiError.forbidden("FORBIDDEN", "Patient not in your clinic");
+      }
+      return;
+    }
+
+    // Independent physiotherapist (clinicId === null): access is permitted ONLY
+    // when an existing booking links this physiotherapist to the patient.
+    // A null clinicId must NEVER grant broad patient access.
+    const physiotherapist = await prisma.physiotherapist.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!physiotherapist) {
+      throw ApiError.forbidden("FORBIDDEN", "Physiotherapist profile not found");
+    }
+
+    const linkedBooking = await prisma.booking.findFirst({
+      where: {
+        physiotherapistId: physiotherapist.id,
+        patientId: patient.id,
+        status: { in: LINKED_BOOKING_STATUSES },
+      },
+      select: { id: true },
+    });
+    if (!linkedBooking) {
+      throw ApiError.forbidden("FORBIDDEN", "Cannot access an unrelated patient's record");
     }
     return;
   }
 
+  // PLATFORM_ADMIN (and any other role): patient record access requires audit
+  // logging, which is not yet implemented. Deny until then.
   throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
 }
 
@@ -117,7 +165,17 @@ export async function createPatient(
     }
     clinicId = inputClinicId;
   } else if (reqUser.role === "PHYSIOTHERAPIST") {
-    clinicId = inputClinicId || reqUser.clinicId || null;
+    // A physiotherapist may only create patients within their own clinic.
+    // Reject any supplied foreign clinicId; an independent physiotherapist
+    // (clinicId === null) creates a patient with no clinic.
+    if (inputClinicId && inputClinicId !== reqUser.clinicId) {
+      throw ApiError.forbidden("FORBIDDEN", "Cannot create patient for another clinic");
+    }
+    clinicId = reqUser.clinicId ?? null;
+  } else {
+    // PLATFORM_ADMIN (and any other role): patient creation policy is not yet
+    // defined and requires audit logging. Deny until implemented.
+    throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
   }
 
   if (data.email) {
@@ -161,7 +219,7 @@ export async function getPatientById(
     throw ApiError.notFound("PATIENT_NOT_FOUND", "Patient not found");
   }
 
-  ensurePatientAccess(reqUser, patient);
+  await ensurePatientAccess(reqUser, patient);
   return patient;
 }
 
@@ -239,7 +297,14 @@ export async function listPatients(
   query: ListPatientsQuery,
   reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<ListPatientsResult> {
-  const { name, phone, email, isActive, clinicId: queryClinicId, page, limit } = query;
+  const { name, phone, email, isActive, clinicId: queryClinicId } = query;
+  // The `validate` middleware parses but does not write parsed values back to
+  // req.query, so page/limit arrive as raw strings (or undefined). Coerce to
+  // numbers here, matching the schema's z.coerce.number() + defaults, so Prisma
+  // always receives integers.
+  const page = Number(query.page) > 0 ? Math.floor(Number(query.page)) : 1;
+  const limit =
+    Number(query.limit) > 0 ? Math.min(Math.floor(Number(query.limit)), 100) : 20;
   const skip = (page - 1) * limit;
 
   const where: Record<string, unknown> = {};
@@ -250,8 +315,35 @@ export async function listPatients(
     where.clinicId = reqUser.clinicId;
   } else if (reqUser.role === "PHYSIOTHERAPIST") {
     if (reqUser.clinicId) {
+      // Clinic-affiliated physiotherapist: clinic-scoped only.
       where.clinicId = reqUser.clinicId;
+    } else {
+      // Independent physiotherapist (clinicId === null): only patients linked
+      // to this physiotherapist through an existing booking. Never leave the
+      // query unfiltered because the caller has no clinic.
+      const physiotherapist = await prisma.physiotherapist.findUnique({
+        where: { userId: reqUser.sub },
+        select: { id: true },
+      });
+      const linkedPatientIds = physiotherapist
+        ? (
+            await prisma.booking.findMany({
+              where: {
+                physiotherapistId: physiotherapist.id,
+                status: { in: LINKED_BOOKING_STATUSES },
+              },
+              select: { patientId: true },
+              distinct: ["patientId"],
+            })
+          ).map((b) => b.patientId)
+        : [];
+      where.id = { in: linkedPatientIds };
     }
+  } else {
+    // PLATFORM_ADMIN (and any other role): an unrestricted patient list requires
+    // audit logging, which is not yet implemented. Deny until then so a role
+    // can never fall through to an unfiltered query.
+    throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
   }
 
   if (name) {
