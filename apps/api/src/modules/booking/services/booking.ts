@@ -124,52 +124,11 @@ function isTimeOverlap(start1: number, end1: number, start2: number, end2: numbe
   return start1 < end2 && start2 < end1;
 }
 
-async function ensureBookingAccess(
-  reqUser: { sub: string; role: string; clinicId: string | null },
-  booking: {
-    patientId: string;
-    physiotherapistId: string;
-    clinicId: string | null;
-  },
-  allowPhysiotherapist: boolean = true
-): Promise<void> {
-  const { sub: userId, role, clinicId } = reqUser;
-
-  if (role === "PATIENT") {
-    const patient = await prisma.patient.findUnique({
-      where: { userId },
-      select: { id: true },
-    });
-    if (!patient || booking.patientId !== patient.id) {
-      throw ApiError.forbidden("FORBIDDEN", "Cannot access another patient's booking");
-    }
-    return;
-  }
-
-  if (role === "PHYSIOTHERAPIST" && allowPhysiotherapist) {
-    const physiotherapist = await prisma.physiotherapist.findUnique({
-      where: { userId },
-      select: { id: true, clinicId: true },
-    });
-    if (!physiotherapist || booking.physiotherapistId !== physiotherapist.id) {
-      throw ApiError.forbidden("FORBIDDEN", "Cannot access another physiotherapist's booking");
-    }
-    return;
-  }
-
-  if (role === "CLINIC_ADMIN" || role === "RECEPTIONIST") {
-    if (!clinicId || booking.clinicId !== clinicId) {
-      throw ApiError.forbidden("FORBIDDEN", "Booking not in your clinic");
-    }
-    return;
-  }
-
-  if (role === "PLATFORM_ADMIN") {
-    return;
-  }
-
-  throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
-}
+// NOTE (Phase 2C A): the former `ensureBookingAccess` helper was removed — it
+// was dead code (zero callers) and contained a PLATFORM_ADMIN bypass. The live
+// booking-read authorization is consolidated in `validateBookingAccess` below.
+// The three unused `validateBookingAccessFor*` helpers are intentionally left
+// in place for a separate cleanup review.
 
 async function validateBookingAccess(
   reqUser: { sub: string; role: string; clinicId: string | null },
@@ -221,9 +180,12 @@ async function validateBookingAccess(
     if (!userClinicId || booking.clinicId !== userClinicId) {
       throw ApiError.forbidden("FORBIDDEN", "Booking not in your clinic");
     }
-  } else if (role === "PLATFORM_ADMIN") {
-    // Platform admin can access any booking
   } else {
+    // No PLATFORM_ADMIN bypass (Phase 2C A): a booking carries patient PII
+    // (identity + address), so only the patient-owner, the assigned
+    // physiotherapist, or clinic staff of the booking's own clinic may read it.
+    // There is no documented operational requirement for unrestricted
+    // platform-admin booking reads.
     throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions");
   }
 

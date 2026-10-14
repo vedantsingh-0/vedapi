@@ -118,7 +118,8 @@ export async function assignHomeVisit(
   }
 
   // 6. Authorization check - who can assign?
-  // Only PATIENT (owner), CLINIC_ADMIN/RECEPTIONIST (for their clinic), or PLATFORM_ADMIN can assign
+  // Only PATIENT (owner) or CLINIC_ADMIN/RECEPTIONIST (for their clinic) can assign.
+  // PLATFORM_ADMIN is intentionally NOT allowed (Phase 2C A).
   if (reqUser) {
     const { sub: userId, role, clinicId } = reqUser;
 
@@ -134,7 +135,9 @@ export async function assignHomeVisit(
       if (!clinicId || booking.clinicId !== clinicId) {
         throw ApiError.forbidden("FORBIDDEN", "Booking not in your clinic");
       }
-    } else if (role !== "PLATFORM_ADMIN") {
+    } else {
+      // Defense-in-depth (Phase 2C A): the route already restricts assign to
+      // PATIENT / CLINIC_ADMIN / RECEPTIONIST; reject any other role here too.
       throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions to assign home visit");
     }
   }

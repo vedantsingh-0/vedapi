@@ -356,7 +356,10 @@ export async function findEligiblePhysiotherapists(
   // - PATIENT: may only use their own address.
   // - CLINIC_ADMIN / RECEPTIONIST: may only use addresses of patients that
   //   belong to their clinic (mirrors the booking service clinic-scope rule).
-  // - PLATFORM_ADMIN: platform-level access (no restriction).
+  // - PLATFORM_ADMIN (and any other role): DENIED (Phase 2C A). There is no
+  //   documented operational requirement to resolve arbitrary patient
+  //   addresses, so an explicit service-level denial is enforced in addition
+  //   to the route-level role restriction.
   if (reqUser) {
     if (reqUser.role === "PATIENT") {
       const patient = await prisma.patient.findUnique({
@@ -377,6 +380,8 @@ export async function findEligiblePhysiotherapists(
       if (!addressPatient || addressPatient.clinicId !== reqUser.clinicId) {
         throw ApiError.forbidden("FORBIDDEN", "Address not in your clinic");
       }
+    } else {
+      throw ApiError.forbidden("FORBIDDEN", "Role not authorized to resolve patient addresses");
     }
   }
 

@@ -796,7 +796,8 @@ export async function markHomeVisitNoShow(
  * HomeVisit Cancellation
  * Supports cancellation from: REQUESTED, ASSIGNED, ACCEPTED, ON_THE_WAY, ARRIVED, IN_SESSION → CANCELLED
  * Synchronizes Booking: REQUESTED/ACCEPTED/CONFIRMED → CANCELLED
- * Authorization: Patient (owner), Assigned Physiotherapist, Clinic Admin/Receptionist (clinic), Platform Admin
+ * Authorization: Patient (owner), Assigned Physiotherapist, Clinic
+ * Admin/Receptionist (clinic). PLATFORM_ADMIN is NOT authorized (Phase 2C A).
  */
 export async function cancelHomeVisit(
   bookingId: string,
@@ -851,7 +852,10 @@ export async function cancelHomeVisit(
     if (!clinicId || booking.clinicId !== clinicId) {
       throw ApiError.forbidden("FORBIDDEN", "Home visit not in your clinic");
     }
-  } else if (role !== "PLATFORM_ADMIN") {
+  } else {
+    // No PLATFORM_ADMIN bypass (Phase 2C A): cancellation is limited to the
+    // patient-owner, the assigned physiotherapist, or clinic staff of the
+    // booking's own clinic. Defense-in-depth beyond the route-level roles.
     throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions to cancel home visit");
   }
 

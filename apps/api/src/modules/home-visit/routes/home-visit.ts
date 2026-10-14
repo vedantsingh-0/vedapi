@@ -41,7 +41,7 @@ router.use(authenticate);
 // providers for a patient's visit address and is not a physiotherapist action.
 router.get(
   "/eligible-providers",
-  authorize("PATIENT", "CLINIC_ADMIN", "RECEPTIONIST", "PLATFORM_ADMIN"),
+  authorize("PATIENT", "CLINIC_ADMIN", "RECEPTIONIST"),
   validate(findEligibleProvidersSchema),
   getEligibleProvidersController
 );
@@ -53,7 +53,7 @@ router.get(
 // the roles that may attempt assignment.
 router.patch(
   "/:id/assign",
-  authorize("PATIENT", "CLINIC_ADMIN", "RECEPTIONIST", "PLATFORM_ADMIN"),
+  authorize("PATIENT", "CLINIC_ADMIN", "RECEPTIONIST"),
   validate(assignProviderSchema),
   assignProviderController
 );
@@ -133,7 +133,7 @@ router.patch(
 // Service-level checks enforce patient-ownership / assignment / clinic-scope.
 router.patch(
   "/:id/cancel",
-  authorize("PATIENT", "PHYSIOTHERAPIST", "CLINIC_ADMIN", "RECEPTIONIST", "PLATFORM_ADMIN"),
+  authorize("PATIENT", "PHYSIOTHERAPIST", "CLINIC_ADMIN", "RECEPTIONIST"),
   validate(cancelHomeVisitSchema),
   cancelHomeVisitController
 );
