@@ -52,6 +52,10 @@ jobs:
       - name: Typecheck (all workspaces)
         run: npm run typecheck
 
+      - name: Typecheck API tests
+        working-directory: apps/api
+        run: npm run typecheck:tests
+
       - name: Build (all workspaces)
         run: npm run build
 
