@@ -31,13 +31,16 @@ router.use(authenticate);
 // Patient booking routes
 router.post("/", validate(createBookingSchema), createBookingController);
 router.get("/me", validate(listBookingsQuerySchema), getMyBookingsController);
+// Physiotherapist list routes MUST be registered before "/:id": otherwise
+// Express matches "requests"/"assigned" as an :id param and cuid validation
+// rejects the request with 400, making these endpoints unreachable.
+router.get("/requests", authorize("PHYSIOTHERAPIST"), validate(listBookingsQuerySchema), getPhysiotherapistRequestsController);
+router.get("/assigned", authorize("PHYSIOTHERAPIST"), validate(listBookingsQuerySchema), getPhysiotherapistAssignedBookingsController);
 router.get("/:id", validate(bookingIdPathParamSchema), getBookingController);
 router.patch("/:id/cancel", validate(cancelBookingSchema), cancelBookingController);
 router.patch("/:id/reschedule", validate(rescheduleBookingSchema), rescheduleBookingController);
 
-// Physiotherapist booking routes
-router.get("/requests", authorize("PHYSIOTHERAPIST"), validate(listBookingsQuerySchema), getPhysiotherapistRequestsController);
-router.get("/assigned", authorize("PHYSIOTHERAPIST"), validate(listBookingsQuerySchema), getPhysiotherapistAssignedBookingsController);
+// Physiotherapist booking operations (list routes registered above "/:id")
 router.patch("/:id/accept", authorize("PHYSIOTHERAPIST"), validate(acceptBookingSchema), acceptBookingController);
 router.patch("/:id/decline", authorize("PHYSIOTHERAPIST"), validate(declineBookingSchema), declineBookingController);
 

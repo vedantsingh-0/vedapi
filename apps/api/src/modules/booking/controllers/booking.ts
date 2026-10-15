@@ -12,6 +12,17 @@ import {
 } from "@/modules/booking/services/booking.js";
 import { ApiError } from "@/common/errors/api-error.js";
 import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "@/modules/auth/middleware/rbac.js";
+import { listBookingsQuerySchema } from "@/modules/booking/schemas/booking.js";
+
+/**
+ * Re-parse query with the validated schema: validate() middleware only checks
+ * the query (its result is not written back), so req.query still holds raw
+ * strings/undefined here. Parsing applies numeric coercion and page/limit
+ * defaults, which the list services rely on.
+ */
+function listQuery(req: Request) {
+  return listBookingsQuerySchema.shape.query.parse(req.query);
+}
 
 function getReqUser(req: Request): { sub: string; role: string; clinicId: string | null } {
   const userId = getCurrentUserId(req);
@@ -40,7 +51,7 @@ export async function createBookingController(req: Request, res: Response, next:
 export async function getMyBookingsController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const result = await getPatientBookings(req.query as any, reqUser);
+    const result = await getPatientBookings(listQuery(req), reqUser);
     res.json(result);
   } catch (error) {
     next(error);
@@ -81,7 +92,7 @@ export async function rescheduleBookingController(req: Request, res: Response, n
 export async function getPhysiotherapistRequestsController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const result = await getPhysiotherapistRequests(req.query as any, reqUser);
+    const result = await getPhysiotherapistRequests(listQuery(req), reqUser);
     res.json(result);
   } catch (error) {
     next(error);
@@ -91,7 +102,7 @@ export async function getPhysiotherapistRequestsController(req: Request, res: Re
 export async function getPhysiotherapistAssignedBookingsController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const result = await getPhysiotherapistAssignedBookings(req.query as any, reqUser);
+    const result = await getPhysiotherapistAssignedBookings(listQuery(req), reqUser);
     res.json(result);
   } catch (error) {
     next(error);

@@ -883,22 +883,204 @@ export async function getBookingById(
   };
 }
 
+// Statuses from which a booking may still be cancelled or rescheduled.
+// Terminal states (COMPLETED, CANCELLED, DECLINED, NO_SHOW, EXPIRED) are excluded.
+const MUTABLE_BOOKING_STATUSES = ["REQUESTED", "ACCEPTED", "CONFIRMED"] as const;
+
+/**
+ * REQUESTED/ACCEPTED/CONFIRMED -> CANCELLED
+ *
+ * Authorization (tenant-preserving, mirrors the rest of the booking service):
+ *  - the patient who owns the booking, OR
+ *  - the assigned physiotherapist, OR
+ *  - clinic staff (CLINIC_ADMIN/RECEPTIONIST) of the booking's own clinic.
+ * PLATFORM_ADMIN is NOT granted booking mutation (Phase 2C Stage A).
+ *
+ * The transition is transactional: status is re-checked inside the transaction
+ * (race protection), the status is updated, and a BookingStatusHistory row is
+ * written atomically. The cancellation reason is stored on the booking.
+ */
 export async function cancelBooking(
   params: BookingIdParam,
   input: CancelBookingInput,
   reqUser: { sub: string; role: string; clinicId: string | null }
 ): Promise<BookingOutput> {
-  // TODO: Implement
-  throw new Error("Not implemented");
+  const booking = await prisma.booking.findUnique({
+    where: { id: params.id },
+    select: {
+      id: true,
+      patientId: true,
+      physiotherapistId: true,
+      clinicId: true,
+      status: true,
+      patient: { select: { userId: true } },
+    },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  // Authorization: owner patient, assigned physiotherapist, or clinic staff.
+  const { sub: userId, role, clinicId } = reqUser;
+  let authorized = false;
+  if (role === "PATIENT") {
+    authorized = booking.patient?.userId === userId;
+  } else if (role === "PHYSIOTHERAPIST") {
+    const physio = await prisma.physiotherapist.findUnique({ where: { userId }, select: { id: true } });
+    authorized = !!physio && physio.id === booking.physiotherapistId;
+  } else if ((role === "CLINIC_ADMIN" || role === "RECEPTIONIST") && clinicId) {
+    authorized = booking.clinicId === clinicId;
+  }
+  if (!authorized) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot cancel this booking");
+  }
+
+  if (!MUTABLE_BOOKING_STATUSES.includes(booking.status as (typeof MUTABLE_BOOKING_STATUSES)[number])) {
+    throw ApiError.badRequest(
+      "INVALID_STATUS",
+      `Cannot cancel booking with status ${booking.status}`
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const current = await tx.booking.findUnique({ where: { id: params.id }, select: { status: true } });
+    if (!current || current.status !== booking.status) {
+      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot cancel");
+    }
+
+    await tx.booking.update({
+      where: { id: params.id },
+      data: { status: "CANCELLED", cancellationReason: input.reason ?? null },
+    });
+
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: params.id,
+        fromStatus: booking.status,
+        toStatus: "CANCELLED",
+        changedByUserId: reqUser.sub,
+        note: input.reason ?? "Booking cancelled",
+      },
+    });
+  });
+
+  return getBookingById(params, reqUser);
 }
 
+/**
+ * Reschedule a REQUESTED/ACCEPTED/CONFIRMED booking to a new date/time.
+ *
+ * Authorization is identical to cancelBooking (owner patient, assigned
+ * physiotherapist, or clinic staff of the booking's clinic). PLATFORM_ADMIN is
+ * not granted booking mutation.
+ *
+ * The new slot is validated (future-dated, within physiotherapist availability,
+ * no overlapping booking excluding this one). The update is transactional with
+ * race-protection on status and a BookingStatusHistory row. If a new duration
+ * is not supplied the existing duration is preserved.
+ */
 export async function rescheduleBooking(
   params: BookingIdParam,
   input: RescheduleBookingInput,
   reqUser: { sub: string; role: string; clinicId: string | null }
 ): Promise<BookingOutput> {
-  // TODO: Implement
-  throw new Error("Not implemented");
+  const booking = await prisma.booking.findUnique({
+    where: { id: params.id },
+    select: {
+      id: true,
+      patientId: true,
+      physiotherapistId: true,
+      clinicId: true,
+      status: true,
+      durationMinutes: true,
+      scheduledStart: true,
+      scheduledEnd: true,
+      patient: { select: { userId: true } },
+    },
+  });
+
+  if (!booking) {
+    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
+  }
+
+  // Authorization: owner patient, assigned physiotherapist, or clinic staff.
+  const { sub: userId, role, clinicId } = reqUser;
+  let authorized = false;
+  if (role === "PATIENT") {
+    authorized = booking.patient?.userId === userId;
+  } else if (role === "PHYSIOTHERAPIST") {
+    const physio = await prisma.physiotherapist.findUnique({ where: { userId }, select: { id: true } });
+    authorized = !!physio && physio.id === booking.physiotherapistId;
+  } else if ((role === "CLINIC_ADMIN" || role === "RECEPTIONIST") && clinicId) {
+    authorized = booking.clinicId === clinicId;
+  }
+  if (!authorized) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot reschedule this booking");
+  }
+
+  if (!MUTABLE_BOOKING_STATUSES.includes(booking.status as (typeof MUTABLE_BOOKING_STATUSES)[number])) {
+    throw ApiError.badRequest(
+      "INVALID_STATUS",
+      `Cannot reschedule booking with status ${booking.status}`
+    );
+  }
+
+  const durationMinutes = input.durationMinutes ?? booking.durationMinutes;
+
+  // Build the new scheduled window (same logic as createBooking).
+  const requestDate = new Date(input.date);
+  const [startHours, startMinutes] = input.startTime.split(":").map(Number);
+  const scheduledStart = new Date(requestDate);
+  scheduledStart.setHours(startHours, startMinutes, 0, 0);
+  const scheduledEnd = new Date(scheduledStart);
+  scheduledEnd.setMinutes(scheduledEnd.getMinutes() + durationMinutes);
+
+  if (scheduledStart <= new Date()) {
+    throw ApiError.badRequest("INVALID_DATE", "Booking date/time must be in the future");
+  }
+
+  // Re-check availability and conflicts for the NEW slot (excluding this booking).
+  const scheduledDate = scheduledStart.toISOString().split("T")[0];
+  const scheduledTime = scheduledStart.toTimeString().slice(0, 5);
+  const availabilityCheck = await checkAvailability({
+    date: scheduledDate,
+    startTime: scheduledTime,
+    durationMinutes,
+  });
+  if (!availabilityCheck.available) {
+    throw ApiError.conflict("NOT_AVAILABLE", "Physiotherapist is not available at the requested time");
+  }
+  await checkBookingConflict(booking.physiotherapistId, scheduledStart, scheduledEnd, params.id);
+
+  await prisma.$transaction(async (tx) => {
+    const current = await tx.booking.findUnique({ where: { id: params.id }, select: { status: true } });
+    if (!current || current.status !== booking.status) {
+      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot reschedule");
+    }
+
+    await tx.booking.update({
+      where: { id: params.id },
+      data: {
+        scheduledStart,
+        scheduledEnd,
+        durationMinutes,
+        status: "RESCHEDULED",
+      },
+    });
+
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: params.id,
+        fromStatus: booking.status,
+        toStatus: "RESCHEDULED",
+        changedByUserId: reqUser.sub,
+        note: input.reason ?? `Rescheduled to ${scheduledStart.toISOString()}`,
+      },
+    });
+  });
+
+  return getBookingById(params, reqUser);
 }
 
 export async function getPhysiotherapistRequests(
