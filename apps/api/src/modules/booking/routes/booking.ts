@@ -10,6 +10,7 @@ import {
   acceptBookingController,
   declineBookingController,
 } from "@/modules/booking/controllers/booking.js";
+import { createSessionNoteController, getSessionNotesController } from "@/modules/booking/controllers/session-notes.js";
 import { validate } from "@/common/middleware/validate.js";
 import { authenticate } from "@/modules/auth/middleware/auth.js";
 import { authorize } from "@/modules/auth/middleware/rbac.js";
@@ -20,6 +21,8 @@ import {
   acceptBookingSchema,
   declineBookingSchema,
   listBookingsQuerySchema,
+  createSessionNoteSchema,
+  listSessionNotesQuerySchema,
   bookingIdPathParamSchema,
 } from "@/modules/booking/schemas/booking.js";
 
@@ -39,6 +42,20 @@ router.get("/assigned", authorize("PHYSIOTHERAPIST"), validate(listBookingsQuery
 router.get("/:id", validate(bookingIdPathParamSchema), getBookingController);
 router.patch("/:id/cancel", validate(cancelBookingSchema), cancelBookingController);
 router.patch("/:id/reschedule", validate(rescheduleBookingSchema), rescheduleBookingController);
+
+// Session notes routes
+router.post(
+  "/:id/session-notes",
+  authorize("PHYSIOTHERAPIST", "CLINIC_ADMIN", "RECEPTIONIST"),
+  validate(createSessionNoteSchema),
+  createSessionNoteController
+);
+router.get(
+  "/:id/session-notes",
+  authorize("PHYSIOTHERAPIST", "CLINIC_ADMIN", "RECEPTIONIST", "PATIENT"),
+  validate(listSessionNotesQuerySchema),
+  getSessionNotesController
+);
 
 // Physiotherapist booking operations (list routes registered above "/:id")
 router.patch("/:id/accept", authorize("PHYSIOTHERAPIST"), validate(acceptBookingSchema), acceptBookingController);

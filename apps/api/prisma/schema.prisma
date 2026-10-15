@@ -396,6 +396,7 @@ model Booking {
   clinic          Clinic?                @relation(fields: [clinicId], references: [id], onDelete: SetNull)
   statusHistory   BookingStatusHistory[]
   homeVisit       HomeVisit?
+  sessionNotes    SessionNote[]
 
   @@index([patientId])
   @@index([physiotherapistId])
@@ -498,6 +499,24 @@ model HomeVisitStatusHistory {
   @@index([homeVisitId])
   @@index([changedByUserId])
   @@map("home_visit_status_history")
+}
+
+model SessionNote {
+  id              String       @id @default(cuid())
+  bookingId       String
+  authorUserId    String
+  subjective      String
+  objective       String
+  assessment      String
+  plan            String
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  booking         Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([authorUserId])
+  @@map("session_notes")
 }
 
 model IdempotencyKey {
