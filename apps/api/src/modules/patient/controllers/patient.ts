@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import {
   createPatient,
   getPatientById,
+  getPatientRecordForView,
   updatePatient,
   archivePatient,
   listPatients,
@@ -38,7 +39,9 @@ export async function createPatientController(req: Request, res: Response, next:
 export async function getPatientController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const patient = await getPatientById(req.params.id, reqUser);
+    // Fail-closed, audited read: a non-self (privileged) read only returns
+    // patient data after its PATIENT_VIEW audit row commits; otherwise 503.
+    const patient = await getPatientRecordForView(req.params.id, reqUser, req.id ?? null);
     res.json({ patient });
   } catch (error) {
     next(error);

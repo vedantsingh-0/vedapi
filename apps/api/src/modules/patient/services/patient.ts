@@ -1,8 +1,13 @@
 import { prisma } from "../../../db.js";
 import type { BookingStatus } from "@prisma/client";
 import { ApiError } from "../../../common/errors/api-error.js";
-import { AuditAction } from "@prisma/client";
-import { recordDenialAudit } from "../../audit/services/audit.js";
+import { AuditAction, AuditOutcome } from "@prisma/client";
+import {
+  recordDenialAudit,
+  recordPatientAudit,
+  auditUnavailableError,
+} from "../../audit/services/audit.js";
+import type { PatientAuditEvent } from "../../audit/schemas/audit.js";
 import {
   CreatePatientInput,
   UpdatePatientInput,
@@ -247,6 +252,83 @@ export async function getPatientById(
   }
 
   await ensurePatientAccess(reqUser, patient);
+  return patient;
+}
+
+/**
+ * Persist a fail-closed SUCCESS audit row for a privileged patient-data read.
+ *
+ * Called with the SAME data the caller is about to return, but the write is a
+ * single atomic INSERT on the top-level client. If it throws, the caller must
+ * NOT return patient data: it surfaces auditUnavailableError() (503). This is
+ * the fail-closed guarantee - a successful read never escapes without a
+ * committed audit row.
+ *
+ * Only allow-listed, non-PII fields are recorded (see toRow()). The actor's
+ * role is narrowed to the audit union; the request correlation id is threaded
+ * through so a row can be attributed to one request without global counts.
+ */
+async function recordPrivilegedReadAudit(
+  reqUser: { sub: string; role: string; clinicId: string | null },
+  patient: { id: string; clinicId: string | null },
+  requestId: string | null
+): Promise<void> {
+  const event: PatientAuditEvent = {
+    actorUserId: reqUser.sub,
+    actorRole: reqUser.role as PatientAuditEvent["actorRole"],
+    action: AuditAction.PATIENT_VIEW,
+    outcome: AuditOutcome.SUCCESS,
+    resourceType: "Patient",
+    resourceId: patient.id,
+    clinicId: patient.clinicId,
+    requestId,
+    reason: null,
+  };
+  // A lone create auto-commits atomically; awaiting it means the row is durable
+  // before this resolves. On failure the exception propagates to the caller.
+  await recordPatientAudit(prisma, event);
+}
+
+/**
+ * Fail-closed, audited single-patient read for the GET /:id route.
+ *
+ * Authorization is identical to getPatientById (patient-self, clinic staff,
+ * clinic-affiliated physiotherapist, and booking-linked independent
+ * physiotherapist). PLATFORM_ADMIN and any other role remain DENIED.
+ *
+ * Audit policy (Phase 2C Stage B1): a read performed by anyone OTHER than the
+ * patient themself is privileged access to another person's PHI and MUST be
+ * durably audited before the data is returned. A patient reading their OWN
+ * record is the data subject accessing their own data and is intentionally NOT
+ * audited (consistent with the Phase 2B policy pinned by the audit tests).
+ *
+ * Fail-closed: the audit row is written and awaited BEFORE the patient record
+ * is returned. If the audit write fails, no patient PII is returned - the
+ * request fails with 503 AUDIT_UNAVAILABLE.
+ */
+export async function getPatientRecordForView(
+  patientId: string,
+  reqUser: { sub: string; role: string; clinicId: string | null },
+  requestId: string | null
+): Promise<PatientWithAddresses> {
+  // Authorization first: an unauthorized caller is rejected (403) before any
+  // audit/return path, and PLATFORM_ADMIN denial-audit still fires inside
+  // ensurePatientAccess. No patient data has been produced yet.
+  const patient = await getPatientById(patientId, reqUser);
+
+  // Patient self-access is the data subject reading their own record - not
+  // audited (preserves existing behavior/tests). All other authorized roles
+  // are privileged reads of another person's PHI and must be audited.
+  if (reqUser.role !== "PATIENT") {
+    try {
+      await recordPrivilegedReadAudit(reqUser, patient, requestId);
+    } catch {
+      // Fail-closed: never return patient PII if the required audit row could
+      // not be committed. Do NOT log patient identifiers here.
+      throw auditUnavailableError();
+    }
+  }
+
   return patient;
 }
 
