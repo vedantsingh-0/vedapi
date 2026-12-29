@@ -1,0 +1,231 @@
+import { randomBytes } from "node:crypto";
+import {
+  Router,
+  type Request,
+  type Response,
+  type NextFunction,
+} from "express";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { prisma } from "../../db.js";
+import { ApiError } from "../../common/errors/api-error.js";
+import { authenticate } from "../auth/middleware/auth.js";
+import { authorize } from "../auth/middleware/rbac.js";
+
+const router = Router();
+router.use(authenticate, authorize("PATIENT", "PHYSIOTHERAPIST"));
+const active = { isActive: true, user: { accountStatus: "ACTIVE" as const } };
+const verified = {
+  ...active,
+  verificationStatus: "VERIFIED" as const,
+  user: { accountStatus: "ACTIVE" as const, role: "PHYSIOTHERAPIST" as const },
+};
+const select = {
+  id: true,
+  preferredAt: true,
+  status: true,
+  phone: true,
+  patient: { select: { firstName: true, lastName: true } },
+  physiotherapist: { select: { displayName: true } },
+  service: { select: { name: true } },
+} satisfies Prisma.IntroCallSelect;
+
+async function owner(req: Request) {
+  const { sub, role } = req.user!;
+  if (role === "PATIENT") {
+    const patient = await prisma.patient.findFirst({
+      where: {
+        ...active,
+        userId: sub,
+        user: { accountStatus: "ACTIVE", role },
+      },
+      select: { id: true, clinicId: true, referralCode: true },
+    });
+    if (patient) return { patient, filter: { patientId: patient.id } };
+  } else {
+    const provider = await prisma.physiotherapist.findFirst({
+      where: { ...verified, userId: sub },
+      select: { id: true },
+    });
+    if (provider) return { filter: { physiotherapistId: provider.id } };
+  }
+  throw ApiError.forbidden(
+    "PROFILE_REQUIRED",
+    "An active patient or verified physiotherapist profile is required.",
+  );
+}
+function handle(fn: (req: Request, res: Response) => Promise<void>) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    void fn(req, res).catch(next);
+  };
+}
+router.get(
+  "/me",
+  handle(async (req, res) => {
+    const { patient, filter } = await owner(req);
+    const calls = await prisma.introCall.findMany({
+      where: filter,
+      select,
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    });
+    let referralCode = patient?.referralCode;
+    if (patient && !referralCode) {
+      await prisma.patient.updateMany({
+        where: { id: patient.id, referralCode: null },
+        data: { referralCode: randomBytes(6).toString("hex").toUpperCase() },
+      });
+      referralCode = (
+        await prisma.patient.findUniqueOrThrow({
+          where: { id: patient.id },
+          select: { referralCode: true },
+        })
+      ).referralCode;
+    }
+    res.json({ calls, referralCode });
+  }),
+);
+
+function eligible(
+  serviceId: string,
+  clinicId: string | null,
+): Prisma.PhysiotherapistWhereInput {
+  return {
+    ...verified,
+    ...(clinicId ? { clinicId } : {}),
+    services: {
+      some: {
+        serviceId,
+        isActive: true,
+        service: { isActive: true, visitType: "HOME_VISIT" },
+      },
+    },
+  };
+}
+router.get(
+  "/providers",
+  authorize("PATIENT"),
+  handle(async (req, res) => {
+    const { patient } = await owner(req);
+    const serviceId = z.string().cuid().parse(req.query.serviceId);
+    const providers = await prisma.physiotherapist.findMany({
+      where: eligible(serviceId, patient!.clinicId),
+      select: { id: true, displayName: true },
+      orderBy: { displayName: "asc" },
+      take: 100,
+    });
+    res.json({ providers });
+  }),
+);
+
+const requestBody = z
+  .object({
+    serviceId: z.string().cuid(),
+    physiotherapistId: z.string().cuid(),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^[6-9][0-9]{9}$/),
+    preferredAt: z
+      .string()
+      .datetime()
+      .transform((v) => new Date(v)),
+  })
+  .strict();
+router.post(
+  "/",
+  authorize("PATIENT"),
+  handle(async (req, res) => {
+    const { patient } = await owner(req);
+    const data = requestBody.parse(req.body);
+    const time = data.preferredAt.getTime();
+    const local = new Date(time + 330 * 60000);
+    if (
+      time <= Date.now() ||
+      time > Date.now() + 30 * 86400000 ||
+      local.getUTCHours() < 9 ||
+      local.getUTCHours() >= 18 ||
+      local.getUTCMinutes() % 30 ||
+      local.getUTCSeconds() ||
+      local.getUTCMilliseconds()
+    )
+      throw ApiError.badRequest(
+        "INVALID_TIME",
+        "Choose a future half-hour slot between 9 AM and 6 PM IST, within 30 days.",
+      );
+    const provider = await prisma.physiotherapist.findFirst({
+      where: {
+        id: data.physiotherapistId,
+        ...eligible(data.serviceId, patient!.clinicId),
+      },
+      select: { id: true },
+    });
+    if (!provider)
+      throw ApiError.badRequest(
+        "UNAVAILABLE",
+        "Choose a physiotherapist who offers this service.",
+      );
+    try {
+      const call = await prisma.introCall.create({
+        data: { ...data, patientId: patient!.id },
+        select,
+      });
+      res.status(201).json({ call });
+    } catch (e) {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === "P2002"
+      )
+        throw ApiError.conflict(
+          "INTRO_EXISTS",
+          "You already have a free introductory call. Cancel an open request to choose another time.",
+        );
+      throw e;
+    }
+  }),
+);
+
+router.patch(
+  "/:id",
+  handle(async (req, res) => {
+    const { filter, patient } = await owner(req);
+    const id = z.string().cuid().parse(req.params.id);
+    const { status } = z
+      .object({ status: z.enum(["CANCELLED", "CONFIRMED", "COMPLETED"]) })
+      .strict()
+      .parse(req.body);
+    if (patient && status !== "CANCELLED")
+      throw ApiError.forbidden(
+        "FORBIDDEN",
+        "Only the assigned physiotherapist can confirm or complete a call.",
+      );
+    const where: Prisma.IntroCallWhereInput = { id, ...filter };
+    const call = await prisma.introCall.findFirst({
+      where,
+      select: { preferredAt: true, status: true },
+    });
+    if (!call) throw ApiError.notFound("NOT_FOUND", "Call not found.");
+    const future = call.preferredAt.getTime() > Date.now();
+    if (
+      (status === "CONFIRMED" && (!future || call.status !== "REQUESTED")) ||
+      (status === "COMPLETED" && (future || call.status !== "CONFIRMED")) ||
+      (status === "CANCELLED" &&
+        !["REQUESTED", "CONFIRMED"].includes(call.status))
+    )
+      throw ApiError.conflict(
+        "INVALID_STATUS",
+        "That action is no longer available for this call.",
+      );
+    const updated = await prisma.introCall.updateMany({
+      where: { ...where, status: call.status },
+      data: { status },
+    });
+    if (!updated.count)
+      throw ApiError.conflict(
+        "STALE_CALL",
+        "The call has changed. Refresh to see its current status.",
+      );
+    res.json({ status });
+  }),
+);
+export default router;

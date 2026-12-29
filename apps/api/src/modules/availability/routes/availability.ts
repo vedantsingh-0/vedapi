@@ -9,10 +9,10 @@ import {
   updateMyExceptionController,
   deleteMyExceptionController,
   checkAvailabilityController,
-} from "@/modules/availability/controllers/availability.js";
-import { validate } from "@/common/middleware/validate.js";
-import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorize } from "@/modules/auth/middleware/rbac.js";
+} from "../controllers/availability.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../../auth/middleware/auth.js";
+import { authorize } from "../../auth/middleware/rbac.js";
 import {
   availabilitySlotIdParamSchema,
   createAvailabilitySlotSchema,
@@ -23,7 +23,7 @@ import {
   updateAvailabilityExceptionSchema,
   listAvailabilityExceptionsQuerySchema,
   checkAvailabilitySchema,
-} from "@/modules/availability/schemas/availability.js";
+} from "../schemas/availability.js";
 
 const router = Router();
 

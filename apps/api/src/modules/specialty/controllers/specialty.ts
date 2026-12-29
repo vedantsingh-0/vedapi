@@ -1,4 +1,5 @@
-import { Request, Response, NextFunction } from "express";
+import { listSpecialtiesQuerySchema } from "../schemas/specialty.js";
+import type { Request, Response, NextFunction } from "express";
 import {
   listSpecialties,
   getSpecialty,
@@ -8,10 +9,10 @@ import {
   getMySpecialties,
   addMySpecialty,
   removeMySpecialty,
-} from "@/modules/specialty/services/specialty.js";
-import { ApiError } from "@/common/errors/api-error.js";
-import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "@/modules/auth/middleware/rbac.js";
-import { RemovePhysiotherapistSpecialtyParam } from "@/modules/specialty/schemas/specialty.js";
+} from "../services/specialty.js";
+import { ApiError } from "../../../common/errors/api-error.js";
+import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "../../auth/middleware/rbac.js";
+import type { RemovePhysiotherapistSpecialtyParam } from "../schemas/specialty.js";
 
 function getReqUser(req: Request): { sub: string; role: string; clinicId: string | null } {
   const userId = getCurrentUserId(req);
@@ -28,7 +29,7 @@ function getReqUser(req: Request): { sub: string; role: string; clinicId: string
 // Public catalog endpoints
 export async function listSpecialtiesController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const result = await listSpecialties(req.query as any);
+    const result = await listSpecialties(listSpecialtiesQuerySchema.shape.query.parse(req.query));
     res.json(result);
   } catch (error) {
     next(error);

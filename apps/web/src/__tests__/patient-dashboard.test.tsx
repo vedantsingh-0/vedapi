@@ -1,0 +1,189 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { combine } from "@/patient/gateway";
+import { canCancel, divide, stepOf, dateOf } from "@/patient/model";
+import { VisitRows } from "@/patient/Visits";
+import { dashboardFor, signInRole } from "@/auth/roles";
+import { callTime, halfHours, visitPrice, clinicPrice } from "@/intro/api";
+import { distance, formatDistance } from "@/tracking/api";
+import { minutesFor, clinicText } from "@/visits/api";
+import { CoverageNotice } from "@/visits/BookingForm";
+import { SignIn } from "@/auth/SignIn";
+import { clearTokens, refreshAccessToken, setTokens } from "@/api/client";
+
+const booking = {
+  id: "a",
+  scheduledStart: "2026-12-31T20:30:00Z",
+  durationMinutes: 45,
+  visitType: "HOME_VISIT",
+  service: { id: "one", name: "Knee visit" },
+  physiotherapist: { id: "doctor", displayName: "Example provider" },
+  patientAddress: null,
+  status: "CONFIRMED",
+};
+const home = { bookingId: "a", status: "ON_THE_WAY", booking };
+const clinic = {
+  ...booking,
+  visitType: "CLINIC_VISIT",
+  id: "b",
+  scheduledStart: "2026-12-31T18:00:00Z",
+};
+afterEach(() => vi.unstubAllGlobals());
+describe("Patient dashboard", () => {
+  it("uses the home lifecycle once and includes clinic appointments in time order", () => {
+    const visits = combine([home], [booking, clinic]);
+    expect(visits.map((v) => v.status)).toEqual(["CONFIRMED", "ON_THE_WAY"]);
+    expect(visits[0].type).toBe("Clinic");
+    expect(dateOf(visits[1])).toEqual("2027-01-01");
+  });
+  it("keeps a session in progress visible, but moves completed and cancelled visits to history", () => {
+    const visits = combine(
+      [
+        home,
+        { ...home, bookingId: "c", status: "COMPLETED" },
+        { ...home, bookingId: "d", status: "CANCELLED" },
+      ],
+      [clinic],
+    );
+    const { upcoming, completed, past } = divide(
+      visits,
+      Date.parse("2027-01-01T01:00:00Z"),
+    );
+    expect(upcoming).toEqual([home]);
+    expect(completed).toHaveLength(1);
+    expect(past).toHaveLength(3);
+  });
+  it("allows cancellation before travel and for eligible clinic visits", () => {
+    expect(canCancel(home)).toBe(false);
+    expect(canCancel({ ...home, type: "Clinic", status: "ACCEPTED" })).toBe(
+      true,
+    );
+    expect(canCancel({ ...home, status: "ASSIGNED" })).toBe(true);
+    expect(canCancel({ ...home, status: "ACCEPTED" })).toBe(true);
+    expect(stepOf({ ...home, status: "CANCELLED" })).toEqual(-1);
+  });
+  it("shows the next day in India and does not call a pending request confirmed", () => {
+    const html = renderToStaticMarkup(
+      <VisitRows
+        visits={[{ ...home, status: "ASSIGNED" }]}
+        open={() => {}}
+        empty="No visits"
+      />,
+    );
+    expect(html).toContain("Jan");
+    expect(html).toContain("Awaiting confirmation");
+    expect(html).toContain("2:00 AM");
+  });
+  it("offers an account creation form only for patients and disables credentials in the preview", () => {
+    const render = (url: string, demo: boolean) =>
+      renderToStaticMarkup(
+        <MemoryRouter initialEntries={[url]}>
+          <SignIn
+            login={async () => {}}
+            registerPatient={async () => {}}
+            demo={demo}
+          />
+        </MemoryRouter>,
+      );
+    expect(render("/login?mode=register", false)).toContain("Confirm password");
+    expect(render("/login", false)).toContain("current-password");
+    const preview = render("/login", true);
+    expect(preview).toContain("fieldset disabled");
+    expect(preview).toContain("Open patient demo");
+    const physio = render("/login?role=physiotherapist", true);
+    expect(physio).toContain("Open physiotherapist demo");
+    expect(physio).toContain('href="/dashboard"');
+    expect(render("/login?role=physiotherapist", false)).not.toContain(
+      "Create a patient account",
+    );
+    const invite = render("/login?mode=register&ref=ab12cd34ef56", false);
+    expect(invite).toContain('value="AB12CD34EF56"');
+  });
+  it("uses authenticated account roles for destinations and defaults safely for other roles", () => {
+    expect(dashboardFor("PATIENT")).toBe("/visits");
+    expect(dashboardFor("PHYSIOTHERAPIST")).toBe("/dashboard");
+    expect(dashboardFor("PLATFORM_ADMIN")).toBe("/");
+    expect(signInRole(null, "/dashboard")).toBe("PHYSIOTHERAPIST");
+    expect(signInRole("patient", "/dashboard")).toBe("PATIENT");
+  });
+  it("displays IST callback times and a starting price rather than a guaranteed quote", () => {
+    expect(halfHours.length).toBe(18);
+    expect(halfHours[0]).toBe("09:00");
+    expect(callTime(halfHours[17])).toBe("5:30 PM");
+    expect(callTime("12:00")).toBe("12:00 PM");
+    expect(visitPrice).toContain("From ₹600");
+  });
+});
+describe("Session refresh", () => {
+  function stub() {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, v),
+      removeItem: (k: string) => storage.delete(k),
+    });
+    const fetch = vi.fn(async () =>
+      Response.json({ accessToken: "new", refreshToken: "new-refresh" }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    setTokens("original", "refresh");
+    return { fetch, storage };
+  }
+  it("shares a single refresh between concurrent requests", async () => {
+    const { fetch } = stub();
+    expect(
+      await Promise.all([refreshAccessToken(), refreshAccessToken()]),
+    ).toEqual([true, true]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it("does not restore a signed-out account after a late response", async () => {
+    const { storage } = stub();
+    const response = refreshAccessToken();
+    clearTokens();
+    expect(await response).toBe(false);
+    expect(storage.size).toBe(0);
+  });
+});
+
+describe("Clinic booking and home tracking", () => {
+  it("keeps the clinic fee, address and appointment duration separate from home visits", () => {
+    const form = {
+      serviceId: "test",
+      patientAddressId: "home",
+      date: "2027-01-01",
+      startTime: "11:00",
+    };
+    expect(minutesFor({ ...form, clinic: true })).toBe(30);
+    expect(minutesFor(form)).toBe(45);
+    expect(clinicPrice).toContain("₹400");
+    expect(visitPrice).toContain("₹600");
+    expect(
+      clinicText({
+        id: "1",
+        name: "Clinic",
+        address: "Lanka",
+        city: "Varanasi",
+        postalCode: "221005",
+        state: null,
+      }),
+    ).toBe("Clinic, Lanka, Varanasi, 221005");
+  });
+  it("shows straight-line distance in metres or kilometres", () => {
+    const origin = { latitude: 25, longitude: 82 };
+    expect(formatDistance(distance(origin, origin))).toBe("0 m");
+    expect(
+      formatDistance(distance(origin, { ...origin, latitude: 25.01 })),
+    ).toBe("1.1 km");
+    expect(
+      formatDistance(distance(origin, { ...origin, latitude: 25.001 })),
+    ).toBe("111 m");
+  });
+});
+
+it("offers a clinic alternative only when the home address is outside the launch area", () => {
+  const message = renderToStaticMarkup(<CoverageNotice outsideCoverage />);
+  expect(message).toContain("Coming soon");
+  expect(message).toContain("book a clinic visit");
+  expect(renderToStaticMarkup(<CoverageNotice outsideCoverage={false} />)).toBe("");
+});

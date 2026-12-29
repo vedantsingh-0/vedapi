@@ -1,0 +1,120 @@
+.vb-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.8rem;
+  margin-bottom: 1.45rem;
+}
+.vb-options button {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  text-align: left;
+  background: #fff;
+  border: 1px solid #d2dfda;
+  border-radius: 0.95rem;
+  padding: 1rem;
+  min-height: 5.2rem;
+  color: #2f534a;
+  line-height: 1.45;
+}
+.vb-options button[aria-pressed="true"] {
+  border-color: #0f7559;
+  background: #edf8f2;
+  box-shadow: inset 0 0 0 1px #0f7559;
+  color: #105342;
+}
+.vb-options button:hover {
+  border-color: #438b75;
+}
+.vb-options svg {
+  width: 1.55rem;
+  height: 1.55rem;
+  flex-shrink: 0;
+}
+.vb-options span {
+  display: grid;
+  gap: 0.12rem;
+}
+.vb-options small {
+  font-size: 0.92rem;
+  color: #355c4b;
+}
+.vb-options .vb-check {
+  width: 1.14rem;
+  height: 1.14rem;
+  margin-left: auto;
+}
+.vb-pin {
+  display: flex;
+  gap: 0.6rem 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0.9rem 1rem;
+  border-radius: 0.8rem;
+  background: #eef6f0;
+}
+.vb-pin p {
+  width: 100%;
+  color: #476057;
+  font-size: 0.91rem;
+}
+.vb-pin .text-link {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.vb-pin svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+.vb-days {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.vb-days button {
+  background: #fff;
+  color: #1e5648;
+  border: 1px solid #c5d6cd;
+  border-radius: 0.65rem;
+  min-height: 2.6rem;
+  padding: 0 0.9rem;
+  font-weight: 600;
+  font-size: 0.91rem;
+}
+.vb-days button[aria-pressed="true"] {
+  background: #e0f3e9;
+  border-color: #2e8065;
+}
+.result .v-row p {
+  font-size: 0.94rem;
+  color: #537069;
+  line-height: 1.55;
+  margin-top: 0.35rem;
+}
+@media (max-width: 620px) {
+  .vb-options button {
+    gap: 0.55rem;
+    padding: 0.75rem;
+    font-size: 0.95rem;
+    min-height: 4.5rem;
+  }
+  .vb-options .vb-check {
+    display: none;
+  }
+  .vb-options svg {
+    width: 1.2rem;
+    height: 1.2rem;
+  }
+}
+@media (max-width: 370px) {
+  .vb-options svg {
+    display: none;
+  }
+  .vb-options {
+    gap: 0.4rem;
+  }
+  .vb-options button {
+    padding: 0.6rem;
+  }
+}

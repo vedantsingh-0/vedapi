@@ -1,4 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { AuthContext, type AuthState } from "./useAuth";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   api,
   clearTokens,
@@ -31,17 +37,6 @@ interface MeResponse {
   user: AuthUser;
 }
 
-interface AuthState {
-  user: AuthUser | null;
-  loading: boolean;
-  error: string | null;
-  login: (email: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
-  refreshUser: () => Promise<void>;
-}
-
-const AuthContext = createContext<AuthState | undefined>(undefined);
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,6 +45,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const clear = useCallback(() => {
     clearTokens();
     setUser(null);
+  }, []);
+
+  useEffect(() => {
+    function expired() {
+      setUser(null);
+      setError("Your session expired. Please sign in again.");
+    }
+    window.addEventListener("vedapi:session-expired", expired);
+    return () => window.removeEventListener("vedapi:session-expired", expired);
   }, []);
 
   /** Load the authenticated user via GET /api/auth/me (refreshing if needed). */
@@ -68,6 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         const ok = await refreshAccessToken();
+        if (cancelled) return;
         if (!ok) {
           clearTokens();
           if (!cancelled) setLoading(false);
@@ -76,7 +81,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!cancelled) await loadMe();
       } catch (e) {
         // Session no longer valid -> treat as logged out (no error banner on load).
-        if (e instanceof ApiError) clear();
+        if (!cancelled && e instanceof ApiError) clear();
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -97,6 +102,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(res.user);
   }, []);
 
+  const registerPatient = useCallback(
+    async (
+      name: string,
+      email: string,
+      password: string,
+      referralCode?: string,
+    ) => {
+      const result = await api.post<LoginResponse>(
+        "/api/auth/register",
+        { name, email, password, role: "PATIENT", referralCode },
+        false,
+      );
+      setTokens(result.accessToken, result.refreshToken);
+      // Registration returns the account before its linked profile is loaded.
+      await loadMe();
+    },
+    [loadMe],
+  );
+
   const logout = useCallback(async () => {
     const stored = localStorage.getItem("physioflow_refresh_token");
     try {
@@ -112,15 +136,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [loadMe]);
 
   const value = useMemo<AuthState>(
-    () => ({ user, loading, error, login, logout, refreshUser }),
-    [user, loading, error, login, logout, refreshUser],
+    () => ({
+      user,
+      loading,
+      error,
+      login,
+      registerPatient,
+      logout,
+      refreshUser,
+    }),
+    [user, loading, error, login, registerPatient, logout, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth(): AuthState {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used within an AuthProvider");
-  return ctx;
 }

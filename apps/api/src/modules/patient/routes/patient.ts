@@ -9,10 +9,10 @@ import {
   updatePatientAddressController,
   deletePatientAddressController,
   setDefaultPatientAddressController,
-} from "@/modules/patient/controllers/patient.js";
-import { validate } from "@/common/middleware/validate.js";
-import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorizeWithAudit } from "@/modules/auth/middleware/rbac.js";
+} from "../controllers/patient.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../../auth/middleware/auth.js";
+import { authorizeWithAudit } from "../../auth/middleware/rbac.js";
 import {
   createPatientSchema,
   updatePatientSchema,
@@ -21,7 +21,7 @@ import {
   createPatientAddressSchema,
   updatePatientAddressSchema,
   patientAddressParamSchema,
-} from "@/modules/patient/schemas/patient.js";
+} from "../schemas/patient.js";
 
 const router = Router();
 

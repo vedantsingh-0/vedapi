@@ -7,6 +7,7 @@ export const registerSchema = z.object({
     phone: z.string().min(10).max(15).optional(),
     password: z.string().min(8).max(100),
     role: z.enum(["PATIENT", "PHYSIOTHERAPIST", "RECEPTIONIST"]).default("PATIENT"),
+    referralCode: z.string().trim().regex(/^[a-fA-F0-9]{12}$/).optional(),
     clinicId: z.string().cuid().optional(),
   }),
 });

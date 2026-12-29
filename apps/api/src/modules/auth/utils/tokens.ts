@@ -54,6 +54,7 @@ function hmacRefreshToken(token: string): string {
 }
 
 export async function createRefreshTokenRecord(
+  tokenId: string,
   userId: string,
   token: string,
   userAgent?: string,
@@ -65,6 +66,7 @@ export async function createRefreshTokenRecord(
 
   await prisma.refreshToken.create({
     data: {
+      id: tokenId,
       userId,
       tokenHash,
       userAgent,
@@ -78,7 +80,7 @@ export async function validateRefreshToken(
   token: string,
 ): Promise<{ userId: string; tokenId: string } | null> {
   const payload = verifyRefreshToken(token);
-  if (!payload) return null;
+  if (!payload?.tokenId) return null;
 
   const tokenHash = hmacRefreshToken(token);
 
@@ -87,7 +89,7 @@ export async function validateRefreshToken(
     include: { user: true },
   });
 
-  if (!storedToken) return null;
+  if (!storedToken || storedToken.userId !== payload.sub) return null;
   if (storedToken.revokedAt) return null;
   if (storedToken.expiresAt < new Date()) return null;
 
@@ -96,11 +98,13 @@ export async function validateRefreshToken(
   return { userId: storedToken.userId, tokenId: storedToken.id };
 }
 
-export async function revokeRefreshToken(tokenId: string): Promise<void> {
-  await prisma.refreshToken.update({
-    where: { id: tokenId },
+export async function revokeRefreshToken(tokenId: string): Promise<boolean> {
+  // Only one concurrent refresh can consume a given token.
+  const { count } = await prisma.refreshToken.updateMany({
+    where: { id: tokenId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
+  return count === 1;
 }
 
 export async function revokeAllUserRefreshTokens(userId: string): Promise<void> {

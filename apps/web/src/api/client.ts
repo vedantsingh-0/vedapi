@@ -16,13 +16,19 @@ const REFRESH_KEY = "physioflow_refresh_token";
 
 /** In-memory access token (not persisted to avoid exposing it on disk/XSS reads). */
 let accessToken: string | null = null;
+let renewing: { token: string; promise: Promise<boolean> } | null = null;
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: unknown;
 
-  constructor(status: number, code: string, message: string, details?: unknown) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: unknown,
+  ) {
     super(message);
     this.status = status;
     this.code = code;
@@ -59,7 +65,16 @@ export function hasStoredSession(): boolean {
 export async function refreshAccessToken(): Promise<boolean> {
   const refreshToken = localStorage.getItem(REFRESH_KEY);
   if (!refreshToken) return false;
-
+  if (renewing?.token === refreshToken) return renewing.promise;
+  const promise = rotate(refreshToken);
+  renewing = { token: refreshToken, promise };
+  try {
+    return await promise;
+  } finally {
+    if (renewing?.promise === promise) renewing = null;
+  }
+}
+async function rotate(refreshToken: string): Promise<boolean> {
   try {
     const res = await fetch("/api/auth/refresh", {
       method: "POST",
@@ -74,6 +89,8 @@ export async function refreshAccessToken(): Promise<boolean> {
     };
     if (!data.accessToken || !data.refreshToken) return false;
 
+    // A response that arrived after sign-out or a different sign-in must not restore the old account.
+    if (localStorage.getItem(REFRESH_KEY) !== refreshToken) return false;
     accessToken = data.accessToken;
     persistRefresh(data.refreshToken);
     return true;
@@ -87,12 +104,21 @@ interface RequestOptions {
   body?: unknown;
   /** Set false for unauthenticated endpoints (login/refresh). */
   auth?: boolean;
+  idempotencyKey?: string;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}, isRetry = false): Promise<T> {
+async function request<T>(
+  path: string,
+  options: RequestOptions = {},
+  isRetry = false,
+): Promise<T> {
+  const original = accessToken;
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
-  if ((options.auth ?? true) && accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+  if (options.idempotencyKey)
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  if ((options.auth ?? true) && accessToken)
+    headers["Authorization"] = `Bearer ${accessToken}`;
 
   const res = await fetch(path, {
     method: options.method ?? "GET",
@@ -102,17 +128,27 @@ async function request<T>(path: string, options: RequestOptions = {}, isRetry = 
 
   // On an authenticated 401, try ONE refresh + ONE retry (no infinite loops).
   if (res.status === 401 && !isRetry && (options.auth ?? true)) {
+    if (original !== accessToken && accessToken)
+      return request<T>(path, options, true);
+    const stored = localStorage.getItem(REFRESH_KEY);
     const refreshed = await refreshAccessToken();
     if (refreshed) return request<T>(path, options, true);
-    clearTokens();
-    throw new ApiError(401, "SESSION_EXPIRED", "Your session has expired. Please sign in again.");
+    if (stored === localStorage.getItem(REFRESH_KEY)) {
+      clearTokens();
+      window.dispatchEvent(new Event("vedapi:session-expired"));
+    }
+    throw new ApiError(
+      401,
+      "SESSION_EXPIRED",
+      "Your session has expired. Please sign in again.",
+    );
   }
 
   if (res.status === 204) return undefined as T;
 
-  const payload = (await res.json().catch(() => null)) as
-    | { error?: { code?: string; message?: string; details?: unknown } }
-    | null;
+  const payload = (await res.json().catch(() => null)) as {
+    error?: { code?: string; message?: string; details?: unknown };
+  } | null;
 
   if (!res.ok) {
     const code = payload?.error?.code ?? "UNKNOWN_ERROR";
@@ -124,10 +160,12 @@ async function request<T>(path: string, options: RequestOptions = {}, isRetry = 
 }
 
 export const api = {
-  get: <T,>(path: string) => request<T>(path, { method: "GET" }),
-  post: <T,>(path: string, body?: unknown, auth = true) =>
+  get: <T>(path: string) => request<T>(path, { method: "GET" }),
+  post: <T>(path: string, body?: unknown, auth = true) =>
     request<T>(path, { method: "POST", body, auth }),
-  patch: <T,>(path: string, body?: unknown) =>
+  book: <T>(body: object, idempotencyKey: string) =>
+    request<T>("/api/bookings", { method: "POST", body, idempotencyKey }),
+  patch: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: "PATCH", body }),
-  del: <T,>(path: string) => request<T>(path, { method: "DELETE" }),
+  del: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };

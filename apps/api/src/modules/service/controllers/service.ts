@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
 import {
   listServices,
   getService,
@@ -8,10 +8,11 @@ import {
   addMyService,
   updateMyService,
   removeMyService,
-} from "@/modules/service/services/service.js";
-import { ApiError } from "@/common/errors/api-error.js";
-import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "@/modules/auth/middleware/rbac.js";
-import { RemovePhysiotherapistServiceParam } from "@/modules/service/schemas/service.js";
+} from "../services/service.js";
+import { ApiError } from "../../../common/errors/api-error.js";
+import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "../../auth/middleware/rbac.js";
+import type { RemovePhysiotherapistServiceParam } from "../schemas/service.js";
+import { listServicesQuerySchema } from "../schemas/service.js";
 
 function getReqUser(req: Request): { sub: string; role: string; clinicId: string | null } {
   const userId = getCurrentUserId(req);
@@ -28,7 +29,7 @@ function getReqUser(req: Request): { sub: string; role: string; clinicId: string
 // Public catalog endpoints
 export async function listServicesController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const result = await listServices(req.query as any);
+    const result = await listServices(listServicesQuerySchema.shape.query.parse(req.query));
     res.json(result);
   } catch (error) {
     next(error);
@@ -66,7 +67,7 @@ export async function updateServiceController(req: Request, res: Response, next:
 export async function deleteServiceController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     // Platform admin can delete service from catalog
-    const { prisma } = await import("@/db.js");
+    const { prisma } = await import("../../../db.js");
     const service = await prisma.service.findUnique({ where: { id: req.params.id } });
     if (!service) {
       throw ApiError.notFound("SERVICE_NOT_FOUND", "Service not found");

@@ -1,15 +1,14 @@
-import { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
 import {
-  listServiceAreas,
   getServiceArea,
   createServiceArea,
   updateServiceArea,
   deleteServiceArea,
   getMyServiceAreas,
-} from "@/modules/service-area/services/service-area.js";
-import { ApiError } from "@/common/errors/api-error.js";
-import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "@/modules/auth/middleware/rbac.js";
-import { ServiceAreaIdParam } from "@/modules/service-area/schemas/service-area.js";
+} from "../services/service-area.js";
+import { ApiError } from "../../../common/errors/api-error.js";
+import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "../../auth/middleware/rbac.js";
+import type { ServiceAreaIdParam } from "../schemas/service-area.js";
 
 function getReqUser(req: Request): { sub: string; role: string; clinicId: string | null } {
   const userId = getCurrentUserId(req);
@@ -86,7 +85,7 @@ async function getPhysiotherapistIdFromUser(reqUser: { sub: string; role: string
     throw ApiError.forbidden("FORBIDDEN", "Only physiotherapists can manage their service areas");
   }
 
-  const { prisma } = await import("@/db.js");
+  const { prisma } = await import("../../../db.js");
   const physiotherapist = await prisma.physiotherapist.findUnique({
     where: { userId: reqUser.sub },
     select: { id: true },

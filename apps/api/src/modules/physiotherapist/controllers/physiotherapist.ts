@@ -1,4 +1,5 @@
-import { Request, Response, NextFunction } from "express";
+import { listPhysiotherapistsQuerySchema } from "../schemas/physiotherapist.js";
+import type { Request, Response, NextFunction } from "express";
 import {
   getMyPhysiotherapistProfile,
   updateMyPhysiotherapistProfile,
@@ -6,9 +7,9 @@ import {
   getPhysiotherapistByIdForAuthorized,
   adminReviewVerification,
   listPhysiotherapists,
-} from "@/modules/physiotherapist/services/physiotherapist.js";
-import { ApiError } from "@/common/errors/api-error.js";
-import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "@/modules/auth/middleware/rbac.js";
+} from "../services/physiotherapist.js";
+import { ApiError } from "../../../common/errors/api-error.js";
+import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "../../auth/middleware/rbac.js";
 
 function getReqUser(req: Request): { sub: string; role: string; clinicId: string | null } {
   const userId = getCurrentUserId(req);
@@ -75,7 +76,7 @@ export async function adminReviewVerificationController(req: Request, res: Respo
 export async function listPhysiotherapistsController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const result = await listPhysiotherapists(req.query as any, reqUser);
+    const result = await listPhysiotherapists(listPhysiotherapistsQuerySchema.shape.query.parse(req.query), reqUser);
     res.json(result);
   } catch (error) {
     next(error);

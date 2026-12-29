@@ -1,8 +1,9 @@
-import { Request, Response, NextFunction } from "express";
-import { AnyZodObject, ZodError } from "zod";
+import type { Request, Response, NextFunction } from "express";
+import type { ZodType} from "zod";
+import { ZodError } from "zod";
 import { ApiError } from "../errors/api-error.js";
 
-export function validate(schema: AnyZodObject) {
+export function validate(schema: ZodType) {
   return async (
     req: Request,
     _res: Response,
@@ -17,7 +18,7 @@ export function validate(schema: AnyZodObject) {
       next();
     } catch (error) {
       if (error instanceof ZodError) {
-        const details = error.errors.map((e) => ({
+        const details = error.issues.map((e) => ({
           field: e.path.join("."),
           message: e.message,
         }));

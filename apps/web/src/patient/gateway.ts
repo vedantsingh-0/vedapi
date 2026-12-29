@@ -1,0 +1,91 @@
+import * as visits from "@/visits/api";
+import { api } from "@/api/client";
+import { live, pages } from "@/workspace/gateway";
+import type { ScheduleAddress } from "@/schedule/types";
+import type { Visit } from "@/visits/api";
+
+export type AddressInput = Parameters<typeof visits.saveAddress>[1];
+export interface PatientGateway {
+  services: typeof visits.services;
+  addresses: typeof visits.addresses;
+  saveAddress: typeof visits.saveAddress;
+  findProviders: typeof visits.findProviders;
+  availableTimes?: (selection: visits.Selection) => string[];
+  requestVisit: typeof visits.requestVisit;
+  cancelVisit: typeof visits.cancelVisit;
+  notes: typeof live.notes;
+  appointments: () => Promise<Visit[]>;
+  makeDefault: (patientId: string, addressId: string) => Promise<void>;
+  updateAddress: (
+    patientId: string,
+    addressId: string,
+    data: AddressInput,
+  ) => Promise<void>;
+  deleteAddress: (patientId: string, addressId: string) => Promise<void>;
+}
+
+type Booking = Visit["booking"] & {
+  id: string;
+  status: string;
+  visitType: string;
+};
+export function combine(home: Visit[], all: Booking[]): Visit[] {
+  const byId = new Map(home.map((v) => [v.bookingId, v]));
+  for (const b of all) {
+    if (!byId.has(b.id))
+      byId.set(b.id, {
+        bookingId: b.id,
+        status: b.status,
+        booking: b,
+        type: b.visitType === "CLINIC_VISIT" ? "Clinic" : "Home",
+      });
+  }
+  return [...byId.values()].sort(
+    (a, b) =>
+      Date.parse(a.booking.scheduledStart) -
+      Date.parse(b.booking.scheduledStart),
+  );
+}
+const addressPath = (pid: string, id: string) =>
+  "/api/patients/" + pid + "/addresses/" + id;
+export const patientAPI: PatientGateway = {
+  ...visits,
+  notes: live.notes,
+  async appointments() {
+    const [home, all] = await Promise.all([
+      pages(async (page) => {
+        const { homeVisits, totalPages } = await visits.getVisits(page);
+        return { rows: homeVisits, totalPages };
+      }),
+      pages(async (page) => {
+        const { bookings, totalPages } = await api.get<{
+          bookings: Booking[];
+          totalPages: number;
+        }>("/api/bookings/me?limit=100&page=" + page);
+        return { rows: bookings, totalPages };
+      }),
+    ]);
+    return combine(home, all);
+  },
+  async makeDefault(pid, id) {
+    await api.post(addressPath(pid, id) + "/default", {});
+  },
+  async updateAddress(pid, id, data) {
+    await api.patch(addressPath(pid, id), data);
+  },
+  async deleteAddress(pid, id) {
+    await api.del(addressPath(pid, id));
+  },
+};
+export function addressText(a: ScheduleAddress) {
+  return [
+    a.addressLine1,
+    a.addressLine2,
+    a.locality,
+    a.city,
+    a.state,
+    a.postalCode,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}

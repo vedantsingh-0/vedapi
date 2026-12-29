@@ -1,7 +1,16 @@
 import { z } from "zod";
 
+const referralFields = {
+  referralCode: z.never().optional(),
+  referredById: z.never().optional(),
+  referredBy: z.never().optional(),
+  referrals: z.never().optional(),
+  introCalls: z.never().optional(),
+};
+
 export const createPatientSchema = z.object({
   body: z.object({
+    ...referralFields,
     firstName: z.string().min(1).max(100),
     lastName: z.string().min(1).max(100),
     dateOfBirth: z.string().datetime().optional().nullable(),
@@ -19,6 +28,7 @@ export const createPatientSchema = z.object({
 
 export const updatePatientSchema = z.object({
   body: z.object({
+    ...referralFields,
     firstName: z.string().min(1).max(100).optional(),
     lastName: z.string().min(1).max(100).optional(),
     dateOfBirth: z.string().datetime().optional().nullable(),
@@ -55,6 +65,11 @@ export const listPatientsQuerySchema = z.object({
   }),
 });
 
+const hasPinPair=(data: {latitude?: number|null; longitude?: number|null})=>
+  (data.latitude===undefined && data.longitude===undefined) ||
+  (data.latitude===null && data.longitude===null) ||
+  (typeof data.latitude==="number" && typeof data.longitude==="number");
+
 export const createPatientAddressSchema = z.object({
   body: z.object({
     label: z.string().min(1).max(50),
@@ -64,10 +79,10 @@ export const createPatientAddressSchema = z.object({
     city: z.string().min(1).max(100),
     state: z.string().min(1).max(100),
     postalCode: z.string().min(1).max(20),
-    latitude: z.number().optional().nullable(),
-    longitude: z.number().optional().nullable(),
+    latitude: z.number().min(-90).max(90).optional().nullable(),
+    longitude: z.number().min(-180).max(180).optional().nullable(),
     isDefault: z.boolean().optional().default(false),
-  }),
+  }).strict().refine(hasPinPair,"Provide both coordinates or neither."),
   params: z.object({
     patientId: z.string().cuid(),
   }),
@@ -82,10 +97,10 @@ export const updatePatientAddressSchema = z.object({
     city: z.string().min(1).max(100).optional(),
     state: z.string().min(1).max(100).optional(),
     postalCode: z.string().min(1).max(20).optional(),
-    latitude: z.number().optional().nullable(),
-    longitude: z.number().optional().nullable(),
+    latitude: z.number().min(-90).max(90).optional().nullable(),
+    longitude: z.number().min(-180).max(180).optional().nullable(),
     isDefault: z.boolean().optional(),
-  }),
+  }).strict().refine(hasPinPair,"Provide both coordinates or neither."),
   params: z.object({
     patientId: z.string().cuid(),
     addressId: z.string().cuid(),

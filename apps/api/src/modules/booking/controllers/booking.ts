@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
 import {
   createBooking,
   getPatientBookings,
@@ -9,10 +9,10 @@ import {
   getPhysiotherapistAssignedBookings,
   acceptBooking,
   declineBooking,
-} from "@/modules/booking/services/booking.js";
-import { ApiError } from "@/common/errors/api-error.js";
-import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "@/modules/auth/middleware/rbac.js";
-import { listBookingsQuerySchema } from "@/modules/booking/schemas/booking.js";
+} from "../services/booking.js";
+import { ApiError } from "../../../common/errors/api-error.js";
+import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "../../auth/middleware/rbac.js";
+import { listBookingsQuerySchema } from "../schemas/booking.js";
 
 /**
  * Re-parse query with the validated schema: validate() middleware only checks
@@ -61,7 +61,7 @@ export async function getMyBookingsController(req: Request, res: Response, next:
 export async function getBookingController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const booking = await getBookingById(req.params as any, reqUser);
+    const booking = await getBookingById({ id: req.params.id }, reqUser);
     res.json({ booking });
   } catch (error) {
     next(error);
@@ -71,7 +71,7 @@ export async function getBookingController(req: Request, res: Response, next: Ne
 export async function cancelBookingController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const booking = await cancelBooking(req.params as any, req.body, reqUser);
+    const booking = await cancelBooking({ id: req.params.id }, req.body, reqUser);
     res.json({ booking });
   } catch (error) {
     next(error);
@@ -81,7 +81,7 @@ export async function cancelBookingController(req: Request, res: Response, next:
 export async function rescheduleBookingController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const booking = await rescheduleBooking(req.params as any, req.body, reqUser);
+    const booking = await rescheduleBooking({ id: req.params.id }, req.body, reqUser);
     res.json({ booking });
   } catch (error) {
     next(error);
@@ -112,7 +112,7 @@ export async function getPhysiotherapistAssignedBookingsController(req: Request,
 export async function acceptBookingController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const booking = await acceptBooking(req.params as any, reqUser);
+    const booking = await acceptBooking({ id: req.params.id }, reqUser);
     res.json({ booking });
   } catch (error) {
     next(error);
@@ -122,7 +122,7 @@ export async function acceptBookingController(req: Request, res: Response, next:
 export async function declineBookingController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const booking = await declineBooking(req.params as any, req.body, reqUser);
+    const booking = await declineBooking({ id: req.params.id }, req.body, reqUser);
     res.json({ booking });
   } catch (error) {
     next(error);

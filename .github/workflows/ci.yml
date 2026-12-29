@@ -59,16 +59,15 @@ jobs:
       - name: Build (all workspaces)
         run: npm run build
 
-      - name: Lint (informational while pre-existing debt exists)
-        working-directory: apps/api
-        continue-on-error: true
-        # TEMPORARY — 86 pre-existing ESLint errors are documented for a
-        # dedicated lint-debt remediation stage (39 no-explicit-any,
-        # 27 consistent-type-imports, 19 no-unused-vars, 1 no-namespace).
-        # No rules are disabled or weakened; the results stay visible on
-        # every run, and this step must become blocking once the debt is 0.
+      - name: Lint API and web
         run: npm run lint
 
       - name: Tests (guarded dedicated test database)
         working-directory: apps/api
         run: npm test
+
+      - name: Web tests
+        run: npm run test -w apps/web
+
+      - name: Check dependencies for high and critical vulnerabilities
+        run: npm audit --audit-level=high

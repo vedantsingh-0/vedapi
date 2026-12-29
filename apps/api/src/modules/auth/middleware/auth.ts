@@ -1,13 +1,12 @@
-import { Request, Response, NextFunction } from "express";
-import { verifyAccessToken, AccessTokenPayload } from "../utils/tokens.js";
+import type { Request, Response, NextFunction } from "express";
+import type { AccessTokenPayload } from "../utils/tokens.js";
+import { verifyAccessToken } from "../utils/tokens.js";
 import { ApiError } from "../../../common/errors/api-error.js";
 
-declare global {
-  namespace Express {
-    interface Request {
-      user?: AccessTokenPayload;
-      id?: string; // per-request correlation id (set by correlationId middleware)
-    }
+declare module "express-serve-static-core" {
+  interface Request {
+    user?: AccessTokenPayload;
+    id?: string; // per-request correlation id (set by correlationId middleware)
   }
 }
 

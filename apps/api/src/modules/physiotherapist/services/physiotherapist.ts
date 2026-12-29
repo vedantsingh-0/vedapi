@@ -1,6 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import {
+import type {
   UpdatePhysiotherapistProfileInput,
   AdminReviewVerificationInput,
   ListPhysiotherapistsQuery,
@@ -370,7 +371,7 @@ export async function listPhysiotherapists(
     throw ApiError.forbidden("FORBIDDEN", "Only clinic admins can list physiotherapists");
   }
 
-  const where: any = {};
+  const where: Prisma.PhysiotherapistWhereInput = {};
 
   if (query.name) {
     where.OR = [

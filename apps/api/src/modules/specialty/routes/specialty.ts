@@ -8,10 +8,10 @@ import {
   getMySpecialtiesController,
   addMySpecialtyController,
   removeMySpecialtyController,
-} from "@/modules/specialty/controllers/specialty.js";
-import { validate } from "@/common/middleware/validate.js";
-import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorize } from "@/modules/auth/middleware/rbac.js";
+} from "../controllers/specialty.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../../auth/middleware/auth.js";
+import { authorize } from "../../auth/middleware/rbac.js";
 import {
   specialtyIdParamSchema,
   createSpecialtySchema,
@@ -19,7 +19,7 @@ import {
   listSpecialtiesQuerySchema,
   addPhysiotherapistSpecialtySchema,
   removePhysiotherapistSpecialtySchema,
-} from "@/modules/specialty/schemas/specialty.js";
+} from "../schemas/specialty.js";
 
 const router = Router();
 

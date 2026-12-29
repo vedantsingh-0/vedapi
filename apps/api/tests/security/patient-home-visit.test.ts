@@ -1,0 +1,725 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { randomUUID, generateKeyPairSync } from "node:crypto";
+import jwt from "jsonwebtoken";
+import { homeVisitZone } from "../../src/modules/home-visit/services/coverage.js";
+import { checkPolicies } from "./realtime-fixture.js";
+import { DayOfWeek, PrismaClient, type Role } from "@prisma/client";
+import request from "supertest";
+import app from "../../src/index.js";
+import { generateAccessToken } from "../../src/modules/auth/utils/tokens.js";
+
+const db = new PrismaClient();
+const run = randomUUID();
+const users: string[] = [];
+let serviceId: string,
+  addressId: string,
+  provider: string,
+  otherProvider: string;
+let patient: string,
+  other: string,
+  therapist: string,
+  otherTherapist: string,
+  patientId: string;
+const day = new Date(Date.now() + 8 * 86400000).toISOString().slice(0, 10);
+const date = day + "T00:00:00.000Z";
+const start = new Date(day + "T09:00:00+05:30").toISOString();
+const auth = (token: string) => "Bearer " + token;
+const search = (token: string, time = start, address = addressId) =>
+  request(app)
+    .get("/api/home-visits/eligible-providers")
+    .set("Authorization", auth(token))
+    .query({
+      serviceId,
+      patientAddressId: address,
+      scheduledStart: time,
+      durationMinutes: 45,
+    });
+const book = (
+  token: string,
+  key: string,
+  startTime = "09:00",
+  physiotherapistId = provider,
+  address = addressId,
+) =>
+  request(app)
+    .post("/api/bookings")
+    .set("Authorization", auth(token))
+    .set("Idempotency-Key", key)
+    .send({
+      serviceId,
+      patientAddressId: address,
+      visitType: "HOME_VISIT",
+      physiotherapistId,
+      date,
+      startTime,
+      durationMinutes: 45,
+    });
+async function person(role: Role, n: string) {
+  const user = await db.user.create({
+    data: {
+      name: n,
+      email: run + n + "@example.test",
+      passwordHash: "test-only",
+      role,
+      accountStatus: "ACTIVE",
+    },
+  });
+  users.push(user.id);
+  return {
+    id: user.id,
+    token: generateAccessToken({
+      sub: user.id,
+      email: user.email,
+      role,
+      clinicId: null,
+    }),
+  };
+}
+beforeAll(async () => {
+  const a = await person("PATIENT", "patient"),
+    b = await person("PATIENT", "other");
+  patient = a.token;
+  other = b.token;
+  patientId = (
+    await db.patient.create({
+      data: { userId: a.id, firstName: "A", lastName: "Test" },
+    })
+  ).id;
+  await db.patient.create({
+    data: { userId: b.id, firstName: "B", lastName: "Test" },
+  });
+  addressId = (
+    await db.patientAddress.create({
+      data: {
+        patientId,
+        label: "Home",
+        addressLine1: "Test apartment",
+        locality: "Nagwa",
+        city: "Varanasi",
+        state: "Uttar Pradesh",
+        postalCode: "221005",
+      },
+    })
+  ).id;
+  serviceId = (
+    await db.service.create({
+      data: { name: run, slug: run, visitType: "HOME_VISIT" },
+    })
+  ).id;
+  for (const n of ["one", "two"]) {
+    const p = await person("PHYSIOTHERAPIST", n);
+    const row = await db.physiotherapist.create({
+      data: {
+        userId: p.id,
+        displayName: n,
+        verificationStatus: "VERIFIED",
+        services: { create: { serviceId } },
+        serviceAreas: {
+          create: {
+            name: "Test",
+            city: "Varanasi",
+            state: "Uttar Pradesh",
+            postalCode: "221005",
+          },
+        },
+        availabilitySlots: {
+          create: Object.values(DayOfWeek).map((dayOfWeek) => ({
+            dayOfWeek,
+            startTime: "09:00",
+            endTime: n === "one" ? "12:00" : "17:00",
+          })),
+        },
+      },
+    });
+    if (n === "one") {
+      provider = row.id;
+      therapist = p.token;
+    } else {
+      otherProvider = row.id;
+      otherTherapist = p.token;
+    }
+  }
+  await db.availabilityException.create({
+    data: {
+      physiotherapistId: otherProvider,
+      date: new Date(date),
+      type: "LEAVE",
+    },
+  });
+});
+afterAll(async () => {
+  const where = { serviceId };
+  await db.idempotencyKey.deleteMany({ where: { userId: { in: users } } });
+  await db.booking.deleteMany({ where });
+  await db.physiotherapistService.deleteMany({ where });
+  await db.physiotherapist.deleteMany({ where: { userId: { in: users } } });
+  await db.patient.deleteMany({ where: { userId: { in: users } } });
+  await db.user.deleteMany({ where: { id: { in: users } } });
+  if (serviceId) await db.service.delete({ where: { id: serviceId } });
+  await db.$disconnect();
+});
+describe("Therapist availability", () => {
+  it("paginates weekly hours without returning another therapist's slots", async () => {
+    const result = await request(app)
+      .get("/api/availability?page=2&limit=3")
+      .set("Authorization", auth(therapist));
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      page: 2,
+      limit: 3,
+      total: 7,
+      totalPages: 3,
+    });
+    expect(result.body.slots).toHaveLength(3);
+    expect(
+      result.body.slots.every(
+        (row: { physiotherapistId: string }) =>
+          row.physiotherapistId === provider,
+      ),
+    ).toBe(true);
+    const exceptions = await request(app)
+      .get("/api/availability/exceptions?page=1&limit=100")
+      .set("Authorization", auth(therapist));
+    expect(exceptions.status).toBe(200);
+    expect(exceptions.body.exceptions).toEqual([]);
+    expect(
+      (
+        await request(app)
+          .get("/api/availability")
+          .set("Authorization", auth(patient))
+      ).status,
+    ).toBe(403);
+  });
+});
+describe("Patient home visit flow", () => {
+  it("restores a patient session once and rejects old and logged-out refresh tokens", async () => {
+    const signup = await request(app)
+      .post("/api/auth/register")
+      .send({
+        name: "Session Test",
+        email: run + "session@example.test",
+        password: randomUUID(),
+        role: "PATIENT",
+      })
+      .expect(201);
+    users.push(signup.body.user.id);
+    const refresh = (refreshToken: string) =>
+      request(app).post("/api/auth/refresh").send({ refreshToken });
+    const results = await Promise.all([
+      refresh(signup.body.refreshToken),
+      refresh(signup.body.refreshToken),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+    const rotated = results.find((r) => r.status === 200)!.body;
+    expect(rotated.refreshToken).not.toBe(signup.body.refreshToken);
+    const me = await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", auth(rotated.accessToken))
+      .expect(200);
+    expect(me.body.user).toMatchObject({
+      id: signup.body.user.id,
+      role: "PATIENT",
+    });
+    await refresh(signup.body.refreshToken).expect(401);
+    await request(app)
+      .post("/api/auth/logout")
+      .send({ refreshToken: rotated.refreshToken })
+      .expect(200);
+    await refresh(rotated.refreshToken).expect(401);
+  });
+  it("allows a new patient to save their address and find a provider using the public catalog", async () => {
+    const password = randomUUID();
+    const signup = await request(app)
+      .post("/api/auth/register")
+      .send({
+        name: "New Patient",
+        email: run + "new@example.test",
+        password,
+        role: "PATIENT",
+      });
+    expect(signup.status).toBe(201);
+    users.push(signup.body.user.id);
+    const login = await request(app)
+      .post("/api/auth/login")
+      .send({ email: run + "new@example.test", password })
+      .expect(200);
+    const token = login.body.accessToken;
+    const me = await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", auth(token));
+    const path = "/api/patients/" + me.body.user.patient.id;
+    const saved = await request(app)
+      .post(path + "/addresses")
+      .set("Authorization", auth(token))
+      .send({
+        label: "Home",
+        addressLine1: "Test apartment",
+        locality: "Nagwa",
+        city: "Varanasi",
+        state: "Uttar Pradesh",
+        postalCode: "221005",
+      });
+    expect(saved.status).toBe(201);
+    const profile = await request(app)
+      .get(path)
+      .set("Authorization", auth(token));
+    expect(saved.body.address.homeVisitSupported).toBe(true);
+    expect(profile.body.patient.addresses[0].homeVisitSupported).toBe(true);
+    expect(profile.body.patient.addresses[0].id).toBe(saved.body.address.id);
+    const catalog = await request(app).get(
+      "/api/services?visitType=HOME_VISIT&isActive=true&limit=100",
+    );
+    expect(catalog.status).toBe(200);
+    expect(catalog.body.services).toContainEqual(
+      expect.objectContaining({ id: serviceId }),
+    );
+    const result = await search(token, start, saved.body.address.id);
+    expect(result.body.providers).toEqual([
+      { id: provider, displayName: "one" },
+    ]);
+    const address = saved.body.address.id;
+    const endpoint = path + "/addresses/" + address;
+    await request(app)
+      .post(endpoint + "/default")
+      .set("Authorization", auth(token))
+      .expect(200);
+    await request(app)
+      .patch(endpoint)
+      .set("Authorization", auth(token))
+      .send({ addressLine1: "Updated flat" })
+      .expect(200);
+    const created = await book(token, randomUUID(), "09:00", provider, address);
+    expect(created.status).toBe(201);
+    const bookingId = created.body.booking.id;
+    const myVisits = await request(app)
+      .get("/api/home-visits/me")
+      .set("Authorization", auth(token))
+      .expect(200);
+    expect(myVisits.body.homeVisits[0]).toMatchObject({
+      bookingId,
+      status: "ASSIGNED",
+      booking: { patientAddress: { addressLine1: "Updated flat" } },
+    });
+    await request(app)
+      .patch(endpoint)
+      .set("Authorization", auth(token))
+      .send({ addressLine1: "Different home" })
+      .expect(409);
+    await request(app)
+      .delete(endpoint)
+      .set("Authorization", auth(token))
+      .expect(409);
+    await request(app)
+      .delete(endpoint)
+      .set("Authorization", auth(other))
+      .expect(403);
+    await request(app)
+      .patch("/api/home-visits/" + bookingId + "/cancel")
+      .set("Authorization", auth(token))
+      .send({})
+      .expect(200);
+    await request(app)
+      .delete(endpoint)
+      .set("Authorization", auth(token))
+      .expect(200);
+  });
+  it("issues trip-specific grants and stores at most one checkpoint every 20 seconds", async () => {
+    const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const jwk = {
+      ...pair.privateKey.export({ format: "jwk" }),
+      kid: randomUUID(),
+    };
+    vi.stubEnv("VEDAPI_TRACKING_MODE", "broadcast");
+    vi.stubEnv("SUPABASE_URL", "https://test-project.supabase.co");
+    vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_only");
+    vi.stubEnv("SUPABASE_SIGNING_JWK", JSON.stringify(jwk));
+    try {
+      const created = await book(patient, randomUUID(), "11:00");
+      expect(created.status).toBe(201);
+      const id = created.body.booking.id;
+      const path = "/api/tracking/" + id;
+      const step = (action: string) =>
+        request(app)
+          .patch("/api/home-visits/" + id + "/" + action)
+          .set("Authorization", auth(therapist))
+          .send({})
+          .expect(200);
+      const read = (t: string) =>
+        request(app).get(path).set("Authorization", auth(t));
+      const point = {
+        latitude: 25.28,
+        longitude: 82.99,
+        accuracy: 10,
+        capturedAt: Date.now(),
+      };
+      const checkpoint = (t: string) =>
+        request(app)
+          .post(path + "/checkpoint")
+          .set("Authorization", auth(t))
+          .send(point);
+      await step("accept");
+      expect((await read(patient)).body.realtime).toBeUndefined();
+      await step("on-the-way");
+      await read(other).expect(404);
+      await read(otherTherapist).expect(404);
+      const sender = (await read(therapist).expect(200)).body.realtime;
+      const receiver = (await read(patient).expect(200)).body.realtime;
+      expect(sender.topic).toBe("vedapi:trip:" + id);
+      expect(sender.topic).toBe(receiver.topic);
+      expect(sender.sender).toBe(true);
+      expect(receiver.sender).toBe(false);
+      expect(JSON.stringify(sender)).not.toContain(jwk.d!);
+      const verify = (token: string) =>
+        jwt.verify(token, pair.publicKey, {
+          algorithms: ["ES256"],
+          audience: "authenticated",
+        }) as jwt.JwtPayload;
+      const send = verify(sender.token),
+        receive = verify(receiver.token);
+      expect(send.vedapi_access).toBe("send");
+      expect(receive.vedapi_access).toBe("receive");
+      expect(send.exp! - send.iat!).toBe(60);
+      await checkPolicies(db, send, receive, receiver.topic);
+      await checkpoint(patient).expect(403);
+      await checkpoint(otherTherapist).expect(404);
+      await request(app)
+        .post(path)
+        .set("Authorization", auth(therapist))
+        .send(point)
+        .expect(409);
+      const writes = await Promise.all([
+        checkpoint(therapist),
+        checkpoint(therapist),
+        checkpoint(therapist),
+      ]);
+      expect(writes.map((r) => r.status).sort()).toEqual([201, 204, 204]);
+      const where = { bookingId: id };
+      expect(await db.tripCheckpoint.count({ where })).toBe(1);
+      expect((await read(patient)).body.point).toBeNull();
+      await db.tripCheckpoint.updateMany({
+        where,
+        data: { recordedAt: new Date(Date.now() - 21000) },
+      });
+      point.capturedAt = Date.now();
+      await checkpoint(therapist).expect(201);
+      await step("arrived");
+      await checkpoint(therapist).expect(409);
+      const closed = (await read(patient)).body;
+      expect(closed.active).toBe(false);
+      expect(closed.realtime).toBeUndefined();
+      expect(closed.target).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it("follows a visit through completion and shares notes only with the booked patient", async () => {
+    const r = await book(patient, randomUUID(), "09:00");
+    expect(r.status).toBe(201);
+    const id = r.body.booking.id;
+    const path = "/api/home-visits/" + id;
+    for (const [action, status] of [
+      ["accept", "ACCEPTED"],
+      ["on-the-way", "ON_THE_WAY"],
+      ["arrived", "ARRIVED"],
+      ["start", "IN_SESSION"],
+      ["complete", "COMPLETED"],
+    ]) {
+      const result = await request(app)
+        .patch(path + "/" + action)
+        .set("Authorization", auth(therapist))
+        .send({})
+        .expect(200);
+      expect(result.body.homeVisit.status).toBe(status);
+      const tracking = "/api/tracking/" + id;
+      const read = (t: string) =>
+        request(app).get(tracking).set("Authorization", auth(t));
+      const push = (t: string, extra: object = {}) =>
+        request(app)
+          .post(tracking)
+          .set("Authorization", auth(t))
+          .send({
+            latitude: 25.28,
+            longitude: 82.99,
+            accuracy: 10,
+            capturedAt: Date.now(),
+            ...extra,
+          });
+      if (action === "accept") await push(therapist).expect(409);
+      if (action === "on-the-way") {
+        await request(app).get(tracking).expect(401);
+        await read(other).expect(404);
+        await push(otherTherapist).expect(404);
+        await push(patient).expect(403);
+        await push(therapist, { latitude: 91 }).expect(400);
+        await push(therapist, { capturedAt: Date.now() - 60000 }).expect(400);
+        await push(therapist).expect(204);
+        const result = await read(patient).expect(200);
+        expect(result.body).toMatchObject({
+          active: true,
+          point: { latitude: 25.28, longitude: 82.99, accuracy: 10 },
+        });
+        expect(result.headers["cache-control"]).toContain("no-store");
+        const clock = vi
+          .spyOn(Date, "now")
+          .mockReturnValue(Date.now() + 46_000);
+        try {
+          expect((await read(patient).expect(200)).body.point).toBeNull();
+        } finally {
+          clock.mockRestore();
+        }
+        await request(app)
+          .delete(tracking)
+          .set("Authorization", auth(therapist))
+          .expect(204);
+        expect((await read(patient)).body.point).toBeNull();
+        await push(therapist).expect(204);
+      }
+      if (action === "arrived") {
+        expect((await read(patient)).body).toMatchObject({
+          active: false,
+          point: null,
+          target: null,
+        });
+        await push(therapist).expect(409);
+      }
+      const list = await request(app)
+        .get("/api/home-visits/me")
+        .set("Authorization", auth(patient))
+        .expect(200);
+      expect(list.body.homeVisits[0]).toMatchObject({ bookingId: id, status });
+    }
+    const notes = "/api/bookings/" + id + "/session-notes";
+    const data = {
+      subjective: "Test report",
+      objective: "Test observation",
+      assessment: "Test assessment",
+      plan: "Test follow-up",
+    };
+    await request(app)
+      .post(notes)
+      .set("Authorization", auth(therapist))
+      .send(data)
+      .expect(201);
+    await request(app)
+      .post(notes)
+      .set("Authorization", auth(patient))
+      .send(data)
+      .expect(403);
+    await request(app).get(notes).set("Authorization", auth(other)).expect(403);
+    const read = await request(app)
+      .get(notes)
+      .set("Authorization", auth(patient))
+      .expect(200);
+    expect(read.body.notes[0]).toMatchObject(data);
+    const all = await request(app)
+      .get("/api/bookings/me")
+      .set("Authorization", auth(patient))
+      .expect(200);
+    expect(all.body.bookings).toContainEqual(
+      expect.objectContaining({ id, status: "COMPLETED" }),
+    );
+    await request(app)
+      .patch(path + "/cancel")
+      .set("Authorization", auth(patient))
+      .send({})
+      .expect(400);
+  });
+  it("rejects a non-launch address despite a shared PIN, without leaking coverage to another patient", async () => {
+    const outside = await db.patientAddress.create({
+      data: {
+        patientId, label: "Other", addressLine1: "Sample flat",
+        locality: "Lanka", city: "Varanasi", state: "Uttar Pradesh", postalCode: "221005",
+      },
+    });
+    await search(other, start, outside.id).expect(403);
+    const discovery = await search(patient, start, outside.id).expect(400);
+    expect(discovery.body.error.code).toBe("AREA_COMING_SOON");
+    expect(discovery.body.error.message).toContain("Coming soon");
+    const direct = await book(patient, randomUUID(), "09:00", provider, outside.id).expect(400);
+    expect(direct.body.error.code).toBe("AREA_COMING_SOON");
+    expect(await db.booking.count({ where: { patientAddressId: outside.id } })).toBe(0);
+  });
+  it("uses each provider’s full window and returns only public profile fields", async () => {
+    const result = await search(patient);
+    expect(result.status).toBe(200);
+    expect(result.body.providers).toEqual([
+      { id: provider, displayName: "one" },
+    ]);
+    expect(
+      (await search(patient, new Date(day + "T11:30:00+05:30").toISOString()))
+        .body.total,
+    ).toBe(0);
+    expect((await search(other)).status).toBe(403);
+  });
+  it("rejects an unavailable provider and another patient's address even without discovery", async () => {
+    expect(
+      (await book(patient, randomUUID(), "09:00", otherProvider)).status,
+    ).toBe(409);
+    expect((await book(other, randomUUID())).status).toBe(403);
+    expect((await book(patient, randomUUID(), "11:30")).status).toBe(409);
+  });
+  it("creates one assignment, confirms only for the selected therapist and reuses the same request key", async () => {
+    const key = randomUUID();
+    const created = await book(patient, key);
+    expect(created.status).toBe(201);
+    const id = created.body.booking.id;
+    expect(created.body.booking.scheduledStart).toBe(start);
+    expect((await book(patient, key)).body.booking.id).toBe(id);
+    expect((await search(patient)).body.total).toBe(0);
+    const list = await request(app)
+      .get("/api/home-visits/assigned")
+      .set("Authorization", auth(therapist));
+    expect(
+      list.body.homeVisits.filter(
+        (v: { status: string }) => v.status === "ASSIGNED",
+      ),
+    ).toEqual([expect.objectContaining({ bookingId: id, status: "ASSIGNED" })]);
+    const accept = (who: string) =>
+      request(app)
+        .patch("/api/home-visits/" + id + "/accept")
+        .set("Authorization", auth(who))
+        .send({});
+    expect((await accept(otherTherapist)).status).toBe(403);
+    expect((await accept(therapist)).status).toBe(200);
+    const read = await request(app)
+      .get("/api/home-visits/me")
+      .set("Authorization", auth(patient));
+    expect(read.body.homeVisits[0].booking.status).toBe("CONFIRMED");
+    expect(
+      (
+        await request(app)
+          .patch("/api/home-visits/" + id + "/cancel")
+          .set("Authorization", auth(patient))
+          .send({})
+      ).status,
+    ).toBe(200);
+    expect((await search(patient)).body.total).toBe(1);
+  });
+  it("only reserves one of two overlapping requests", async () => {
+    const statuses = await Promise.all([
+      book(patient, randomUUID(), "10:00"),
+      book(patient, randomUUID(), "10:15"),
+    ]);
+    expect(statuses.map((r) => r.status).sort()).toEqual([201, 409]);
+  });
+});
+
+describe("Free intro calls and referrals", () => {
+  const route = "/api/intro-calls";
+  const mine = (token: string) =>
+    request(app)
+      .get(route + "/me")
+      .set("Authorization", auth(token));
+  const payload = () => ({
+    serviceId,
+    physiotherapistId: provider,
+    preferredAt: start,
+    phone: "9000000000",
+  });
+  const submit = (token: string, data: object) =>
+    request(app).post(route).set("Authorization", auth(token)).send(data);
+  const change = (token: string, id: string, status: string) =>
+    request(app)
+      .patch(route + "/" + id)
+      .set("Authorization", auth(token))
+      .send({ status });
+  it("issues a stable personal code and links a new patient only for a valid referral", async () => {
+    const { referralCode } = (await mine(patient).expect(200)).body;
+    expect(referralCode).toMatch(/^[A-F0-9]{12}$/);
+    expect((await mine(patient)).body.referralCode).toBe(referralCode);
+    expect((await mine(other)).body.referralCode).not.toBe(referralCode);
+    expect((await mine(therapist)).body.referralCode).toBeUndefined();
+    const signup = {
+      name: "Referred Patient",
+      email: run + "refer@example.test",
+      role: "PATIENT",
+      password: randomUUID(),
+    };
+    await request(app)
+      .post("/api/auth/register")
+      .send({ ...signup, referralCode: "000000000000" })
+      .expect(400);
+    const result = await request(app)
+      .post("/api/auth/register")
+      .send({ ...signup, referralCode: referralCode.toLowerCase() })
+      .expect(201);
+    users.push(result.body.user.id);
+    const profile = await db.patient.findUniqueOrThrow({
+      where: { userId: result.body.user.id },
+    });
+    expect(profile.referredById).toBe(patientId);
+    const record = await request(app)
+      .get("/api/patients/" + profile.id)
+      .set("Authorization", auth(result.body.accessToken))
+      .expect(200);
+    expect(record.body.patient).not.toHaveProperty("referredById");
+    expect(record.body.patient).not.toHaveProperty("referralCode");
+    await request(app)
+      .patch("/api/patients/" + profile.id)
+      .set("Authorization", auth(result.body.accessToken))
+      .send({ referredById: null })
+      .expect(400);
+  });
+  it("checks the active provider, role, treatment, phone and future IST time", async () => {
+    await request(app)
+      .get(route + "/me")
+      .expect(401);
+    const result = await request(app)
+      .get(route + "/providers")
+      .set("Authorization", auth(patient))
+      .query({ serviceId })
+      .expect(200);
+    expect(result.body.providers).toEqual([
+      { id: provider, displayName: "one" },
+      { id: otherProvider, displayName: "two" },
+    ]);
+    await submit(therapist, payload()).expect(403);
+    for (const invalid of [
+      { phone: "123" },
+      { preferredAt: new Date(0).toISOString() },
+      { preferredAt: new Date(day + "T08:30:00+05:30").toISOString() },
+      { patientId },
+      { serviceId: provider },
+    ]) {
+      await submit(patient, { ...payload(), ...invalid }).expect(400);
+    }
+  });
+  it("prevents duplicates and shares requests only with the booking patient and assigned therapist", async () => {
+    const responses = await Promise.all([
+      submit(patient, payload()),
+      submit(patient, payload()),
+    ]);
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 409]);
+    const { id } = responses.find((r) => r.status === 201)!.body.call;
+    expect((await mine(other)).body.calls).toEqual([]);
+    expect((await mine(otherTherapist)).body.calls).toEqual([]);
+    expect((await mine(therapist)).body.calls[0]).toMatchObject({
+      id,
+      status: "REQUESTED",
+      phone: "9000000000",
+    });
+    await change(other, id, "CANCELLED").expect(404);
+    await change(otherTherapist, id, "CONFIRMED").expect(404);
+    await change(patient, id, "CONFIRMED").expect(403);
+    await change(therapist, id, "CONFIRMED").expect(200);
+    expect((await mine(patient)).body.calls[0].status).toBe("CONFIRMED");
+    await change(therapist, id, "COMPLETED").expect(409);
+    await change(patient, id, "CANCELLED").expect(200);
+    await change(therapist, id, "CONFIRMED").expect(409);
+    await submit(patient, payload()).expect(201);
+  });
+});
+
+describe("Varanasi home visit zones", () => {
+  const region = { city: "Varanasi", state: "Uttar Pradesh" };
+  it.each(["Nagwa", "Bhulanpur", "DLW", "Chitaipur", "Maduwadih", "Mahmorganj",
+    "Manduadih", "Mahmoorganj", "D.L.W.", "  nagwa "])("accepts %s", (locality) => {
+    expect(homeVisitZone({ ...region, locality })).not.toBeNull();
+  });
+  it("does not allow a partial name, a missing locality or a different city or state", () => {
+    expect(homeVisitZone({ ...region, locality: "Near Nagwa" })).toBeNull();
+    expect(homeVisitZone({ ...region, locality: null })).toBeNull();
+    expect(homeVisitZone({ ...region, city: "Lucknow", locality: "Nagwa" })).toBeNull();
+    expect(homeVisitZone({ ...region, state: "Bihar", locality: "Nagwa" })).toBeNull();
+  });
+});

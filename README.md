@@ -18,14 +18,14 @@ physioflow/
 ## Technology Stack
 
 - **Frontend**: React 18 + TypeScript + Vite + React Router + Tailwind CSS + TanStack Query + React Hook Form + Zod
-- **Backend**: Node.js 20 + TypeScript + Express.js + JWT + Prisma + PostgreSQL
+- **Backend**: Node.js (22.12+ in 22.x or 24+) + TypeScript + Express.js + JWT + Prisma + PostgreSQL
 - **Infrastructure**: Docker + Docker Compose
 
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js >= 20.0.0
+- Node.js 22.12 or later in the 22.x series, or Node.js 24+
 - npm >= 10.0.0
 
 ### Installation

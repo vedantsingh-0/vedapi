@@ -1,5 +1,7 @@
-import { prisma } from "@/db.js";
-import { ApiError } from "@/common/errors/api-error.js";
+import {clearPoint} from "../../tracking/routes.js";
+import { indiaDay, indiaTime } from "../../availability/services/india-time.js";
+import { prisma } from "../../../db.js";
+import { ApiError } from "../../../common/errors/api-error.js";
 import { validateHomeVisitTransition, type HomeVisitStatus } from "./status-transitions.js";
 import type { Prisma } from "@prisma/client";
 import type { ListHomeVisitsQuery } from "../schemas/home-visit.js";
@@ -108,15 +110,18 @@ export async function acceptHomeVisit(
   }
 
   // 6. Re-check availability and conflicts (following existing booking pattern)
-  const scheduledDate = homeVisit.booking.scheduledStart.toISOString().split("T")[0];
-  const scheduledTime = homeVisit.booking.scheduledStart.toTimeString().slice(0, 5);
-  const { checkAvailability } = await import("@/modules/availability/services/availability.js");
+  if (homeVisit.booking.scheduledStart <= new Date()) {
+    throw ApiError.conflict("INVALID_DATE", "This appointment time has already passed");
+  }
+  const scheduledDate = indiaDay(homeVisit.booking.scheduledStart);
+  const scheduledTime = indiaTime(homeVisit.booking.scheduledStart);
+  const { checkAvailability } = await import("../../availability/services/availability.js");
 
   const availabilityCheck = await checkAvailability({
     date: scheduledDate,
     startTime: scheduledTime,
     durationMinutes: homeVisit.booking.durationMinutes,
-  });
+  }, physiotherapistId);
 
   if (!availabilityCheck.available) {
     throw ApiError.conflict("NOT_AVAILABLE", "Physiotherapist is no longer available at the requested time");
@@ -406,6 +411,7 @@ export async function markHomeVisitArrived(
     return updatedHomeVisit;
   });
 
+  clearPoint(bookingId);
   return {
     homeVisitId: result.id,
     bookingId: result.bookingId,
@@ -946,6 +952,7 @@ export async function cancelHomeVisit(
     return updatedHomeVisit;
   });
 
+  clearPoint(bookingId);
   return {
     homeVisitId: result.id,
     bookingId: result.bookingId,

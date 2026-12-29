@@ -1,6 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import {
+import type {
   CreateServiceAreaInput,
   UpdateServiceAreaInput,
   ListServiceAreasQuery,
@@ -53,7 +54,7 @@ export async function listServiceAreas(query: ListServiceAreasQuery): Promise<{
   limit: number;
   totalPages: number;
 }> {
-  const where: any = {};
+  const where: Prisma.ServiceAreaWhereInput = {};
 
   if (query.city) {
     where.city = { contains: query.city, mode: "insensitive" };

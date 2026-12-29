@@ -1,5 +1,5 @@
-import { prisma } from "@/db.js";
-import { ApiError } from "@/common/errors/api-error.js";
+import { prisma } from "../../../db.js";
+import { ApiError } from "../../../common/errors/api-error.js";
 import { checkPhysiotherapistEligibility } from "./eligibility.js";
 import { validateHomeVisitTransition } from "./status-transitions.js";
 
@@ -43,6 +43,31 @@ export async function assignHomeVisit(
     throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
   }
 
+  // Authorization check - who can assign?
+  // Only PATIENT (owner) or CLINIC_ADMIN/RECEPTIONIST (for their clinic) can assign.
+  // PLATFORM_ADMIN is intentionally NOT allowed (Phase 2C A).
+  if (reqUser) {
+    const { sub: userId, role, clinicId } = reqUser;
+
+    if (role === "PATIENT") {
+      const patient = await prisma.patient.findUnique({
+        where: { userId },
+        select: { id: true },
+      });
+      if (!patient || patient.id !== booking.patientId) {
+        throw ApiError.forbidden("FORBIDDEN", "Cannot assign home visit for another patient");
+      }
+    } else if (role === "CLINIC_ADMIN" || role === "RECEPTIONIST") {
+      if (!clinicId || booking.clinicId !== clinicId) {
+        throw ApiError.forbidden("FORBIDDEN", "Booking not in your clinic");
+      }
+    } else {
+      // Defense-in-depth (Phase 2C A): the route already restricts assign to
+      // PATIENT / CLINIC_ADMIN / RECEPTIONIST; reject any other role here too.
+      throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions to assign home visit");
+    }
+  }
+
   // 2. Verify this is a home visit booking
   if (booking.visitType !== "HOME_VISIT") {
     throw ApiError.badRequest("HOME_VISIT_NOT_ALLOWED", "Booking is not a home visit");
@@ -78,6 +103,7 @@ export async function assignHomeVisit(
     where: { id: physiotherapistId },
     select: {
       id: true,
+      clinicId: true,
       isActive: true,
       verificationStatus: true,
       userId: true,
@@ -101,11 +127,18 @@ export async function assignHomeVisit(
     throw ApiError.badRequest("PHYSIOTHERAPIST_ACCOUNT_INACTIVE", "Physiotherapist account is not active");
   }
 
+  if ((reqUser?.role === "CLINIC_ADMIN" || reqUser?.role === "RECEPTIONIST") && physiotherapist.clinicId !== booking.clinicId) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot assign a provider outside this clinic");
+  }
+
+  if (!booking.patientAddressId) {
+    throw ApiError.badRequest("ADDRESS_REQUIRED", "Home visits require a patient address");
+  }
   // 5. Check eligibility using the existing eligibility service
   const eligibility = await checkPhysiotherapistEligibility(
     physiotherapistId,
     booking.serviceId,
-    booking.patientAddressId!,
+    booking.patientAddressId,
     booking.scheduledStart,
     booking.durationMinutes
   );
@@ -115,31 +148,6 @@ export async function assignHomeVisit(
       "PROVIDER_INELIGIBLE",
       `Physiotherapist is not eligible for this home visit: ${eligibility.reasons.join("; ")}`
     );
-  }
-
-  // 6. Authorization check - who can assign?
-  // Only PATIENT (owner) or CLINIC_ADMIN/RECEPTIONIST (for their clinic) can assign.
-  // PLATFORM_ADMIN is intentionally NOT allowed (Phase 2C A).
-  if (reqUser) {
-    const { sub: userId, role, clinicId } = reqUser;
-
-    if (role === "PATIENT") {
-      const patient = await prisma.patient.findUnique({
-        where: { userId },
-        select: { id: true },
-      });
-      if (!patient || patient.id !== booking.patientId) {
-        throw ApiError.forbidden("FORBIDDEN", "Cannot assign home visit for another patient");
-      }
-    } else if (role === "CLINIC_ADMIN" || role === "RECEPTIONIST") {
-      if (!clinicId || booking.clinicId !== clinicId) {
-        throw ApiError.forbidden("FORBIDDEN", "Booking not in your clinic");
-      }
-    } else {
-      // Defense-in-depth (Phase 2C A): the route already restricts assign to
-      // PATIENT / CLINIC_ADMIN / RECEPTIONIST; reject any other role here too.
-      throw ApiError.forbidden("FORBIDDEN", "Insufficient permissions to assign home visit");
-    }
   }
 
   // 7. Perform assignment in a transaction
@@ -213,7 +221,7 @@ export async function assignHomeVisit(
     // This aligns with the existing booking flow where REQUESTED -> ACCEPTED means provider accepted
     await tx.booking.update({
       where: { id: bookingId },
-      data: { status: "ACCEPTED" },
+      data: { status: "ACCEPTED", physiotherapistId, clinicId: physiotherapist.clinicId },
     });
 
     // Create booking status history entry

@@ -6,17 +6,17 @@ import {
   getPhysiotherapistController,
   adminReviewVerificationController,
   listPhysiotherapistsController,
-} from "@/modules/physiotherapist/controllers/physiotherapist.js";
-import { validate } from "@/common/middleware/validate.js";
-import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorize } from "@/modules/auth/middleware/rbac.js";
+} from "../controllers/physiotherapist.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../../auth/middleware/auth.js";
+import { authorize } from "../../auth/middleware/rbac.js";
 import {
   updatePhysiotherapistProfileSchema,
   submitForVerificationSchema,
   physiotherapistIdParamSchema,
   adminReviewVerificationSchema,
   listPhysiotherapistsQuerySchema,
-} from "@/modules/physiotherapist/schemas/physiotherapist.js";
+} from "../schemas/physiotherapist.js";
 
 const router = Router();
 

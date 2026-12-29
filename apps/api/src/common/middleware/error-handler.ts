@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
 import { ApiError, formatErrorResponse } from "../errors/api-error.js";
 import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
@@ -17,7 +17,7 @@ export function errorHandler(
   }
 
   if (err instanceof ZodError) {
-    const details = err.errors.map((e) => ({
+    const details = err.issues.map((e) => ({
       field: e.path.join("."),
       message: e.message,
     }));

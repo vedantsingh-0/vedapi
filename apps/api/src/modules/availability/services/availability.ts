@@ -1,6 +1,8 @@
+import type { Prisma } from "@prisma/client";
+import { calendarDate } from "./india-time.js";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import {
+import type {
   CreateAvailabilitySlotInput,
   UpdateAvailabilitySlotInput,
   ListAvailabilitySlotsQuery,
@@ -78,7 +80,7 @@ async function checkSlotOverlap(
   const existingSlots = await prisma.availabilitySlot.findMany({
     where: {
       physiotherapistId,
-      dayOfWeek: dayOfWeek as any,
+      dayOfWeek: dayOfWeek as AvailabilitySlotOutput["dayOfWeek"],
       isActive: true,
       ...(excludeId ? { id: { not: excludeId } } : {}),
     },
@@ -110,10 +112,7 @@ async function checkExceptionOverlap(
   const existingExceptions = await prisma.availabilityException.findMany({
     where: {
       physiotherapistId,
-      date: {
-        gte: new Date(date.setHours(0, 0, 0, 0)),
-        lt: new Date(date.setHours(23, 59, 59, 999)),
-      },
+      date: { gte: date, lt: new Date(+date + 86_400_000) },
       isActive: true,
       ...(excludeId ? { id: { not: excludeId } } : {}),
     },
@@ -147,7 +146,7 @@ export async function listAvailabilitySlots(
 }> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const where: any = { physiotherapistId };
+  const where: Prisma.AvailabilitySlotWhereInput = { physiotherapistId };
 
   if (query.dayOfWeek) {
     where.dayOfWeek = query.dayOfWeek;
@@ -195,7 +194,7 @@ export async function createAvailabilitySlot(
   const slot = await prisma.availabilitySlot.create({
     data: {
       physiotherapistId,
-      dayOfWeek: input.dayOfWeek as any,
+      dayOfWeek: input.dayOfWeek,
       startTime: input.startTime,
       endTime: input.endTime,
       isActive: input.isActive ?? true,
@@ -237,7 +236,7 @@ export async function updateAvailabilitySlot(
   const updated = await prisma.availabilitySlot.update({
     where: { id: params.id },
     data: {
-      dayOfWeek: input.dayOfWeek as any,
+      dayOfWeek: input.dayOfWeek,
       startTime: input.startTime,
       endTime: input.endTime,
       isActive: input.isActive,
@@ -280,12 +279,13 @@ export async function listAvailabilityExceptions(
 }> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const where: any = { physiotherapistId };
+  const where: Prisma.AvailabilityExceptionWhereInput = { physiotherapistId };
 
   if (query.dateFrom || query.dateTo) {
-    where.date = {};
-    if (query.dateFrom) where.date.gte = new Date(query.dateFrom);
-    if (query.dateTo) where.date.lte = new Date(query.dateTo);
+    const date: Prisma.DateTimeFilter = {};
+    where.date = date;
+    if (query.dateFrom) date.gte = new Date(query.dateFrom);
+    if (query.dateTo) date.lte = new Date(query.dateTo);
   }
 
   if (query.type) {
@@ -325,8 +325,7 @@ export async function createAvailabilityException(
 ): Promise<AvailabilityExceptionOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const exceptionDate = new Date(input.date);
-  exceptionDate.setHours(0, 0, 0, 0);
+  const exceptionDate = calendarDate(input.date);
 
   if (input.startTime && input.endTime && parseTimeToMinutes(input.startTime) >= parseTimeToMinutes(input.endTime)) {
     throw ApiError.badRequest("INVALID_TIME_RANGE", "End time must be after start time");
@@ -340,7 +339,7 @@ export async function createAvailabilityException(
       date: exceptionDate,
       startTime: input.startTime,
       endTime: input.endTime,
-      type: input.type as any,
+      type: input.type,
       reason: input.reason,
       isActive: input.isActive ?? true,
     },
@@ -368,8 +367,7 @@ export async function updateAvailabilityException(
     throw ApiError.forbidden("FORBIDDEN", "Cannot modify another physiotherapist's exception");
   }
 
-  const date = input.date ? new Date(input.date) : existing.date;
-  date.setHours(0, 0, 0, 0);
+  const date = calendarDate(input.date ?? existing.date.toISOString());
 
   const startTime = input.startTime !== undefined ? input.startTime : existing.startTime;
   const endTime = input.endTime !== undefined ? input.endTime : existing.endTime;
@@ -383,10 +381,10 @@ export async function updateAvailabilityException(
   const updated = await prisma.availabilityException.update({
     where: { id: params.id },
     data: {
-      date: input.date ? new Date(input.date) : undefined,
+      date: input.date ? date : undefined,
       startTime: input.startTime,
       endTime: input.endTime,
-      type: input.type as any,
+      type: input.type,
       reason: input.reason,
       isActive: input.isActive,
     },
@@ -417,14 +415,14 @@ export async function deleteAvailabilityException(
 }
 
 function getDayOfWeek(date: Date): "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY" {
-  const days = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
-  return days[date.getDay()] as any;
+  const days = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"] as const;
+  return days[date.getUTCDay()];
 }
 
 export async function checkAvailability(
-  query: CheckAvailabilityQuery
+  query: CheckAvailabilityQuery, physiotherapistId?: string
 ): Promise<CheckAvailabilityResult> {
-  const requestDate = new Date(query.date);
+  const requestDate = calendarDate(query.date);
   const dayOfWeek = getDayOfWeek(requestDate);
 
   const startMinutes = parseTimeToMinutes(query.startTime);
@@ -436,7 +434,8 @@ export async function checkAvailability(
 
   const slots = await prisma.availabilitySlot.findMany({
     where: {
-      dayOfWeek: dayOfWeek as any,
+      dayOfWeek,
+      physiotherapistId,
       isActive: true,
     },
     include: {
@@ -448,39 +447,38 @@ export async function checkAvailability(
 
   const exceptions = await prisma.availabilityException.findMany({
     where: {
-      date: {
-        gte: new Date(requestDate.setHours(0, 0, 0, 0)),
-        lt: new Date(requestDate.setHours(23, 59, 59, 999)),
-      },
+      physiotherapistId,
+      date: { gte: requestDate, lt: new Date(+requestDate + 86_400_000) },
       isActive: true,
     },
   });
 
   const slotOutputs: AvailabilitySlotOutput[] = slots.map((s) => ({
     ...s,
-    dayOfWeek: s.dayOfWeek as any,
+    dayOfWeek: s.dayOfWeek,
   }));
 
   const exceptionOutputs: AvailabilityExceptionOutput[] = exceptions.map((e) => ({
     ...e,
-    type: e.type as any,
+    type: e.type,
   }));
 
   const matchingSlots = slotOutputs.filter((slot) => {
     const slotStart = parseTimeToMinutes(slot.startTime);
     const slotEnd = parseTimeToMinutes(slot.endTime);
-    return isTimeOverlap(startMinutes, endMinutes, slotStart, slotEnd);
+    return slotStart <= startMinutes && slotEnd >= endMinutes;
   });
 
-  const blockedByException = exceptionOutputs.some((exc) => {
+  const blocked = new Set(exceptionOutputs.filter((exc) => {
     const excStart = exc.startTime ? parseTimeToMinutes(exc.startTime) : 0;
     const excEnd = exc.endTime ? parseTimeToMinutes(exc.endTime) : 24 * 60;
     return isTimeOverlap(startMinutes, endMinutes, excStart, excEnd);
-  });
+  }).map(exc => exc.physiotherapistId));
+  const availableSlots = matchingSlots.filter(slot => !blocked.has(slot.physiotherapistId));
 
   return {
-    available: matchingSlots.length > 0 && !blockedByException,
-    slots: matchingSlots,
+    available: availableSlots.length > 0,
+    slots: availableSlots,
     exceptions: exceptionOutputs,
   };
 }

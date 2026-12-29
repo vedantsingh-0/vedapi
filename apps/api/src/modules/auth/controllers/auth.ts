@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
 import { register, login, refresh, logout, logoutAll, getCurrentUser } from "../services/auth.js";
 import { ApiError } from "../../../common/errors/api-error.js";
 

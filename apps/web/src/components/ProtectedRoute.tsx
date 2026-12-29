@@ -1,5 +1,6 @@
 import { Navigate, useLocation } from "react-router-dom";
-import { useAuth } from "@/auth/context";
+import { dashboardFor } from "@/auth/roles";
+import { useAuth } from "@/auth/useAuth";
 
 /** Full-page loading indicator while the session is being restored. */
 export function Loading({ label = "Loading..." }: { label?: string }) {
@@ -38,7 +39,7 @@ export function ProtectedRoute({
 
   if (role && user.role !== role) {
     // Authenticated but wrong role -> send to the dashboard (no privilege leak).
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={dashboardFor(user.role)} replace />;
   }
 
   return <>{children}</>;

@@ -1,6 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import {
+import type {
   CreateServiceInput,
   UpdateServiceInput,
   ListServicesQuery,
@@ -37,13 +38,6 @@ async function getServiceById(id: string): Promise<ServiceOutput | null> {
   return service;
 }
 
-async function getServiceBySlug(slug: string): Promise<ServiceOutput | null> {
-  const service = await prisma.service.findUnique({
-    where: { slug },
-  });
-  return service;
-}
-
 export async function listServices(query: ListServicesQuery): Promise<{
   services: ServiceOutput[];
   total: number;
@@ -51,7 +45,7 @@ export async function listServices(query: ListServicesQuery): Promise<{
   limit: number;
   totalPages: number;
 }> {
-  const where: any = {};
+  const where: Prisma.ServiceWhereInput = {};
 
   if (query.visitType) {
     where.visitType = query.visitType;

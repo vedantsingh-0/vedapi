@@ -9,10 +9,10 @@ import {
   addMyServiceController,
   updateMyServiceController,
   removeMyServiceController,
-} from "@/modules/service/controllers/service.js";
-import { validate } from "@/common/middleware/validate.js";
-import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorize } from "@/modules/auth/middleware/rbac.js";
+} from "../controllers/service.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../../auth/middleware/auth.js";
+import { authorize } from "../../auth/middleware/rbac.js";
 import {
   serviceIdParamSchema,
   createServiceSchema,
@@ -21,7 +21,7 @@ import {
   addPhysiotherapistServiceSchema,
   updatePhysiotherapistServiceSchema,
   removePhysiotherapistServiceSchema,
-} from "@/modules/service/schemas/service.js";
+} from "../schemas/service.js";
 
 const router = Router();
 

@@ -9,11 +9,11 @@ import {
   getPhysiotherapistAssignedBookingsController,
   acceptBookingController,
   declineBookingController,
-} from "@/modules/booking/controllers/booking.js";
-import { createSessionNoteController, getSessionNotesController } from "@/modules/booking/controllers/session-notes.js";
-import { validate } from "@/common/middleware/validate.js";
-import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorize } from "@/modules/auth/middleware/rbac.js";
+} from "../controllers/booking.js";
+import { createSessionNoteController, getSessionNotesController } from "../controllers/session-notes.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../../auth/middleware/auth.js";
+import { authorize } from "../../auth/middleware/rbac.js";
 import {
   createBookingSchema,
   cancelBookingSchema,
@@ -24,7 +24,7 @@ import {
   createSessionNoteSchema,
   listSessionNotesQuerySchema,
   bookingIdPathParamSchema,
-} from "@/modules/booking/schemas/booking.js";
+} from "../schemas/booking.js";
 
 const router = Router();
 
