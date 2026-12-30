@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import jwt from "jsonwebtoken";
 import { prisma } from "../../../db.js";
 import { createHmac } from "crypto";
@@ -50,7 +51,9 @@ export function verifyRefreshToken(token: string): RefreshTokenPayload | null {
 }
 
 function hmacRefreshToken(token: string): string {
-  return createHmac("sha256", REFRESH_TOKEN_HMAC_KEY).update(token).digest("hex");
+  return createHmac("sha256", REFRESH_TOKEN_HMAC_KEY)
+    .update(token)
+    .digest("hex");
 }
 
 export async function createRefreshTokenRecord(
@@ -59,12 +62,13 @@ export async function createRefreshTokenRecord(
   token: string,
   userAgent?: string,
   ipAddress?: string,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<void> {
   const tokenHash = hmacRefreshToken(token);
   const expiresAt = new Date();
   expiresAt.setDate(expiresAt.getDate() + 7); // 7 days
 
-  await prisma.refreshToken.create({
+  await db.refreshToken.create({
     data: {
       id: tokenId,
       userId,
@@ -98,16 +102,21 @@ export async function validateRefreshToken(
   return { userId: storedToken.userId, tokenId: storedToken.id };
 }
 
-export async function revokeRefreshToken(tokenId: string): Promise<boolean> {
+export async function revokeRefreshToken(
+  tokenId: string,
+  db: Prisma.TransactionClient = prisma,
+): Promise<boolean> {
   // Only one concurrent refresh can consume a given token.
-  const { count } = await prisma.refreshToken.updateMany({
+  const { count } = await db.refreshToken.updateMany({
     where: { id: tokenId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
   return count === 1;
 }
 
-export async function revokeAllUserRefreshTokens(userId: string): Promise<void> {
+export async function revokeAllUserRefreshTokens(
+  userId: string,
+): Promise<void> {
   await prisma.refreshToken.updateMany({
     where: { userId, revokedAt: null },
     data: { revokedAt: new Date() },

@@ -6,6 +6,7 @@ if (
   process.env.JWT_SECRET.length < 32 ||
   process.env.JWT_REFRESH_SECRET.length < 32 ||
   process.env.JWT_SECRET === process.env.JWT_REFRESH_SECRET ||
+  Buffer.from(process.env.VEDAPI_DOCUMENT_KEY ?? "", "base64").length !== 32 ||
   !process.env.VEDAPI_STAGING_PASSWORD
 ) {
   throw new Error("Missing or invalid staging configuration");

@@ -41,6 +41,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const clear = useCallback(() => {
     clearTokens();
     setUser(null);
@@ -58,7 +59,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   /** Load the authenticated user via GET /api/auth/me (refreshing if needed). */
   const loadMe = useCallback(async () => {
     const me = await api.get<MeResponse>("/api/auth/me");
-    setUser(me.user);
+    if (hasStoredSession() && me.user?.id) setUser(me.user);
+    else if (hasStoredSession()) throw new Error("Missing session profile");
   }, []);
 
   // On mount: if a stored session exists, refresh the access token and load /me.
@@ -79,8 +81,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         if (!cancelled) await loadMe();
       } catch (e) {
-        // Session no longer valid -> treat as logged out (no error banner on load).
-        if (!cancelled && e instanceof ApiError) clear();
+        if (cancelled) return;
+        if (
+          e instanceof ApiError &&
+          [
+            "SESSION_EXPIRED",
+            "USER_NOT_FOUND",
+            "NOT_VERIFIED",
+            "ADMIN_ACCESS_REVOKED",
+            "STAFF_ACCESS_REVOKED",
+          ].includes(e.code)
+        )
+          clear();
+        else setRestoreFailed(true);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -122,12 +135,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     const stored = localStorage.getItem("physioflow_refresh_token");
+    clear();
     try {
       await api.post("/api/auth/logout", { refreshToken: stored }, false);
     } catch {
       // Best-effort server logout; local session is cleared regardless.
     }
-    clear();
   }, [clear]);
 
   const refreshUser = useCallback(async () => {
@@ -147,5 +160,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user, loading, error, login, registerPatient, logout, refreshUser],
   );
 
+  if (restoreFailed)
+    return (
+      <main className="vedapi vd-auth">
+        <section className="vd-right">
+          <div className="vd-box">
+            <h1>Couldn’t restore your session</h1>
+            <p>
+              Check your connection and retry. If prompted, enter the staging
+              password again.
+            </p>
+            <button
+              className="primary"
+              onClick={() => window.location.reload()}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void logout();
+                setRestoreFailed(false);
+              }}
+            >
+              Sign out
+            </button>
+          </div>
+        </section>
+      </main>
+    );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

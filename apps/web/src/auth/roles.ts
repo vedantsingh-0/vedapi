@@ -1,5 +1,6 @@
 export type PortalRole = "PATIENT" | "PHYSIOTHERAPIST";
 export function dashboardFor(role: string): string {
+  if (role === "RECEPTIONIST") return "/receptionist";
   if (role === "PLATFORM_ADMIN") return "/admin";
   if (role === "PATIENT") return "/visits";
   if (role === "PHYSIOTHERAPIST") return "/dashboard";

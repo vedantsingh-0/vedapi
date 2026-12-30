@@ -8,6 +8,7 @@ export type Applicant = {
     phone: string | null;
     accountStatus: string;
   };
+  documents?: { kind: string }[];
   qualification: string | null;
   institution: string | null;
   licenseNumber: string | null;

@@ -1,3 +1,7 @@
+import { checkAvailability } from "../availability/services/availability.js";
+import { indiaTime } from "../availability/services/india-time.js";
+import { occupiedStatuses } from "../booking/services/occupied.js";
+import { ensureCallFree } from "./schedule.js";
 import { randomBytes } from "node:crypto";
 import {
   Router,
@@ -14,13 +18,16 @@ import { authorize } from "../auth/middleware/rbac.js";
 
 const router = Router();
 router.use(authenticate, authorize("PATIENT", "PHYSIOTHERAPIST"));
-const active = { isActive: true, user: { accountStatus: "ACTIVE" as const } };
-const verified = {
+export const active = {
+  isActive: true,
+  user: { accountStatus: "ACTIVE" as const },
+};
+export const verified = {
   ...active,
   verificationStatus: "VERIFIED" as const,
   user: { accountStatus: "ACTIVE" as const, role: "PHYSIOTHERAPIST" as const },
 };
-const select = {
+export const select = {
   id: true,
   preferredAt: true,
   status: true,
@@ -54,7 +61,7 @@ async function owner(req: Request) {
     "An active patient or verified physiotherapist profile is required.",
   );
 }
-function handle(fn: (req: Request, res: Response) => Promise<void>) {
+export function handle(fn: (req: Request, res: Response) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => {
     void fn(req, res).catch(next);
   };
@@ -118,6 +125,23 @@ router.get(
   }),
 );
 
+function validateTime(preferredAt: Date) {
+  const time = preferredAt.getTime();
+  const local = new Date(time + 330 * 60000);
+  if (
+    time <= Date.now() ||
+    time > Date.now() + 30 * 86400000 ||
+    local.getUTCHours() < 9 ||
+    local.getUTCHours() >= 18 ||
+    local.getUTCMinutes() % 30 ||
+    local.getUTCSeconds() ||
+    local.getUTCMilliseconds()
+  )
+    throw ApiError.badRequest(
+      "INVALID_TIME",
+      "Choose a future half-hour slot between 9 AM and 6 PM IST, within 30 days.",
+    );
+}
 const requestBody = z
   .object({
     serviceId: z.string().cuid(),
@@ -138,21 +162,7 @@ router.post(
   handle(async (req, res) => {
     const { patient } = await owner(req);
     const data = requestBody.parse(req.body);
-    const time = data.preferredAt.getTime();
-    const local = new Date(time + 330 * 60000);
-    if (
-      time <= Date.now() ||
-      time > Date.now() + 30 * 86400000 ||
-      local.getUTCHours() < 9 ||
-      local.getUTCHours() >= 18 ||
-      local.getUTCMinutes() % 30 ||
-      local.getUTCSeconds() ||
-      local.getUTCMilliseconds()
-    )
-      throw ApiError.badRequest(
-        "INVALID_TIME",
-        "Choose a future half-hour slot between 9 AM and 6 PM IST, within 30 days.",
-      );
+    validateTime(data.preferredAt);
     const provider = await prisma.physiotherapist.findFirst({
       where: {
         id: data.physiotherapistId,
@@ -199,15 +209,40 @@ router.patch(
         "FORBIDDEN",
         "Only the assigned physiotherapist can confirm or complete a call.",
       );
-    const where: Prisma.IntroCallWhereInput = { id, ...filter };
-    const call = await prisma.introCall.findFirst({
+    res.json(await changeCall({ id, ...filter }, { status }));
+  }),
+);
+
+export async function changeCall(
+  where: Prisma.IntroCallWhereInput,
+  input: {
+    status: "CONFIRMED" | "CANCELLED" | "COMPLETED";
+    preferredAt?: Date;
+    expectedAt?: Date;
+  },
+) {
+  const { status, preferredAt, expectedAt } = input;
+  return prisma.$transaction(async (tx) => {
+    const call = await tx.introCall.findFirst({
       where,
-      select: { preferredAt: true, status: true },
+      select: {
+        id: true,
+        physiotherapistId: true,
+        preferredAt: true,
+        status: true,
+      },
     });
     if (!call) throw ApiError.notFound("NOT_FOUND", "Call not found.");
-    const future = call.preferredAt.getTime() > Date.now();
+    if (expectedAt && +expectedAt !== +call.preferredAt)
+      throw ApiError.conflict(
+        "STALE_CALL",
+        "The time changed. Refresh the queue.",
+      );
+    const future = +call.preferredAt > Date.now();
     if (
-      (status === "CONFIRMED" && (!future || call.status !== "REQUESTED")) ||
+      (status === "CONFIRMED" &&
+        call.status !== "REQUESTED" &&
+        !(preferredAt && call.status === "CONFIRMED")) ||
       (status === "COMPLETED" && (future || call.status !== "CONFIRMED")) ||
       (status === "CANCELLED" &&
         !["REQUESTED", "CONFIRMED"].includes(call.status))
@@ -216,16 +251,55 @@ router.patch(
         "INVALID_STATUS",
         "That action is no longer available for this call.",
       );
-    const updated = await prisma.introCall.updateMany({
-      where: { ...where, status: call.status },
-      data: { status },
+    const start = preferredAt ?? call.preferredAt;
+    if (status === "CONFIRMED") {
+      validateTime(start);
+      await tx.$queryRaw`SELECT id FROM physiotherapists WHERE id = ${call.physiotherapistId} FOR UPDATE`;
+      const end = new Date(+start + 1800000);
+      const visit = await tx.booking.findFirst({
+        where: {
+          physiotherapistId: call.physiotherapistId,
+          status: { in: occupiedStatuses },
+          scheduledStart: { lt: end },
+          scheduledEnd: { gt: start },
+        },
+        select: { id: true },
+      });
+      if (visit)
+        throw ApiError.conflict(
+          "BOOKING_CONFLICT",
+          "This call overlaps a visit. Agree on a new time with the patient.",
+        );
+      await ensureCallFree(tx, call.physiotherapistId, start, end, call.id);
+      const { available } = await checkAvailability(
+        {
+          date: start.toISOString(),
+          startTime: indiaTime(start),
+          durationMinutes: 30,
+        },
+        call.physiotherapistId,
+      );
+      if (!available)
+        throw ApiError.conflict(
+          "NOT_AVAILABLE",
+          "Choose a time within the physiotherapist’s working hours.",
+        );
+    }
+    const updated = await tx.introCall.updateMany({
+      where: {
+        ...where,
+        status: call.status,
+        preferredAt: call.preferredAt,
+        physiotherapistId: call.physiotherapistId,
+      },
+      data: { status, preferredAt },
     });
     if (!updated.count)
       throw ApiError.conflict(
         "STALE_CALL",
         "The call has changed. Refresh to see its current status.",
       );
-    res.json({ status });
-  }),
-);
+    return { status, preferredAt: start };
+  });
+}
 export default router;

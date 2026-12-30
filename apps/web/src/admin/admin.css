@@ -461,3 +461,63 @@
     max-width: 100%;
   }
 }
+
+.ad-state.ad-awaiting {
+  color: #714708;
+  background: #fff3db;
+}
+.ad-nav .admin-link {
+  padding: 0.8rem 0.3rem;
+}
+.rc-details {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.rc-details small {
+  display: block;
+  margin-bottom: 0.35rem;
+}
+.rc-details .admin-link {
+  font-weight: 700;
+  width: fit-content;
+  padding-block: 0.15rem;
+}
+.ad-desk .rc-warning {
+  color: #874207;
+  background: #fff2d5;
+  border-radius: 0.6rem;
+  padding: 0.8rem 1rem;
+}
+.rc-call .ad-actions {
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.rc-call .ad-actions button {
+  min-height: 42px;
+}
+.rc-call .ad-filters {
+  flex-wrap: wrap;
+}
+@media (max-width: 720px) {
+  .rc-details {
+    grid-template-columns: 1fr;
+  }
+}
+.ad-certificates {
+  display: grid;
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.ad-certificates img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-block: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+}
+.ad-certificates a {
+  padding-block: 0.5rem;
+}

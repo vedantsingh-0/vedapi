@@ -1,15 +1,15 @@
-import type { User } from "@prisma/client";
+import { encryptDocuments } from "../../physiotherapist/documents.js";
+import type { User, Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../../db.js";
-import type {
-  AccessTokenPayload} from "../utils/tokens.js";
+import type { AccessTokenPayload } from "../utils/tokens.js";
 import {
   generateAccessToken,
   generateRefreshToken,
   createRefreshTokenRecord,
   validateRefreshToken,
   revokeRefreshToken,
-  revokeAllUserRefreshTokens
+  revokeAllUserRefreshTokens,
 } from "../utils/tokens.js";
 import { hashPassword, verifyPassword } from "../utils/password.js";
 import { ApiError } from "../../../common/errors/api-error.js";
@@ -28,7 +28,11 @@ export interface UserWithProfile {
   clinicId: string | null;
   accountStatus: string;
   patient?: { id: string } | null;
-  physiotherapist?: { id: string; verificationStatus: string; licenseNumber?: string | null } | null;
+  physiotherapist?: {
+    id: string;
+    verificationStatus: string;
+    licenseNumber?: string | null;
+  } | null;
 }
 
 async function findUserByEmail(email: string) {
@@ -36,7 +40,14 @@ async function findUserByEmail(email: string) {
     where: { email },
     include: {
       patient: { select: { id: true } },
-      physiotherapist: { select: { id: true, verificationStatus: true, isActive: true, licenseNumber: true } },
+      physiotherapist: {
+        select: {
+          id: true,
+          verificationStatus: true,
+          isActive: true,
+          licenseNumber: true,
+        },
+      },
     },
   });
 }
@@ -71,10 +82,10 @@ export async function register(
     );
   }
 
-  if (role === "RECEPTIONIST" && !clinicId) {
-    throw ApiError.badRequest(
-      "CLINIC_REQUIRED",
-      "Clinic ID is required for RECEPTIONIST role",
+  if (role !== "PATIENT" && role !== "PHYSIOTHERAPIST") {
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Staff accounts cannot be self-registered.",
     );
   }
 
@@ -113,6 +124,7 @@ export async function register(
     referredById = referrer.id;
   }
 
+  const profileId = "c" + randomUUID().replace(/-/g, "");
   // Create the account, profile, and referral together or not at all.
   const user = await prisma.user.create({
     data: {
@@ -143,9 +155,16 @@ export async function register(
               create: {
                 clinicId: clinicId || null,
                 displayName: name,
-              qualification: input.professional?.qualification,
-              institution: input.professional?.institution,
-              licenseNumber: input.professional?.licenseNumber,
+                id: profileId,
+                documents: {
+                  create: encryptDocuments(
+                    input.professional!.documents,
+                    profileId,
+                  ),
+                },
+                qualification: input.professional?.qualification,
+                institution: input.professional?.institution,
+                licenseNumber: input.professional?.licenseNumber,
                 verificationStatus: "PENDING",
               },
             }
@@ -157,9 +176,10 @@ export async function register(
     },
   });
 
-  const tokens = user.accountStatus === "ACTIVE"
-    ? await generateTokens(user, userAgent, ipAddress)
-    : null;
+  const tokens =
+    user.accountStatus === "ACTIVE"
+      ? await generateTokens(user, userAgent, ipAddress)
+      : null;
 
   return {
     user: {
@@ -203,7 +223,11 @@ export async function login(
     throw ApiError.forbidden("ACCOUNT_SUSPENDED", "Account has been suspended");
   }
 
-  if (user.accountStatus === "INACTIVE" || (user.role === "PLATFORM_ADMIN" && user.accountStatus !== "ACTIVE")) {
+  if (
+    user.accountStatus === "INACTIVE" ||
+    (["PLATFORM_ADMIN", "RECEPTIONIST"].includes(user.role) &&
+      user.accountStatus !== "ACTIVE")
+  ) {
     throw ApiError.forbidden("ACCOUNT_INACTIVE", "Account is inactive");
   }
 
@@ -247,6 +271,7 @@ async function generateTokens(
   user: Pick<User, "id" | "email" | "role" | "clinicId">,
   userAgent?: string,
   ipAddress?: string,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<AuthTokens> {
   const accessTokenPayload: AccessTokenPayload = {
     sub: user.id,
@@ -270,6 +295,7 @@ async function generateTokens(
     refreshToken,
     userAgent,
     ipAddress,
+    db,
   );
 
   return { accessToken, refreshToken };
@@ -288,18 +314,18 @@ export async function refresh(
     );
   }
 
-  if (!(await revokeRefreshToken(validation.tokenId))) {
-    throw ApiError.unauthorized(
-      "INVALID_REFRESH_TOKEN",
-      "Refresh token expired or invalid",
-    );
-  }
-
   const user = await prisma.user.findUnique({
     where: { id: validation.userId },
     include: {
       patient: { select: { id: true } },
-      physiotherapist: { select: { id: true, verificationStatus: true, isActive: true, licenseNumber: true } },
+      physiotherapist: {
+        select: {
+          id: true,
+          verificationStatus: true,
+          isActive: true,
+          licenseNumber: true,
+        },
+      },
     },
   });
 
@@ -307,8 +333,12 @@ export async function refresh(
     throw ApiError.unauthorized("USER_NOT_FOUND", "User no longer exists");
   }
 
-  if (user.accountStatus === "SUSPENDED" || user.accountStatus === "INACTIVE" ||
-    (user.role === "PLATFORM_ADMIN" && user.accountStatus !== "ACTIVE")) {
+  if (
+    user.accountStatus === "SUSPENDED" ||
+    user.accountStatus === "INACTIVE" ||
+    (["PLATFORM_ADMIN", "RECEPTIONIST"].includes(user.role) &&
+      user.accountStatus !== "ACTIVE")
+  ) {
     throw ApiError.forbidden("ACCOUNT_DISABLED", "Account is disabled");
   }
 
@@ -324,7 +354,17 @@ export async function refresh(
     );
   }
 
-  return generateTokens(user, userAgent, ipAddress);
+  // A failed replacement must not invalidate a usable session.
+  return prisma.$transaction(async (tx) => {
+    if (!(await revokeRefreshToken(validation.tokenId, tx))) {
+      throw ApiError.unauthorized(
+        "INVALID_REFRESH_TOKEN",
+        "Refresh token expired or invalid",
+      );
+    }
+
+    return generateTokens(user, userAgent, ipAddress, tx);
+  });
 }
 
 export async function logout(refreshToken?: string): Promise<void> {
@@ -347,7 +387,9 @@ export async function getCurrentUser(
     where: { id: userId },
     include: {
       patient: { select: { id: true } },
-      physiotherapist: { select: { id: true, verificationStatus: true, licenseNumber: true } },
+      physiotherapist: {
+        select: { id: true, verificationStatus: true, licenseNumber: true },
+      },
     },
   });
 

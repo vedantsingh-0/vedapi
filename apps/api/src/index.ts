@@ -16,6 +16,7 @@ import availabilityRoutes from "./modules/availability/routes/availability.js";
 import trackingRoutes from "./modules/tracking/routes.js";
 import clinicProviderRoutes from "./modules/booking/routes/clinic-providers.js";
 import bookingRoutes from "./modules/booking/routes/booking.js";
+import receptionRoutes from "./modules/reception/routes.js";
 import introCallRoutes from "./modules/intro-call/routes.js";
 import homeVisitRoutes from "./modules/home-visit/routes/home-visit.js";
 import { errorHandler } from "./common/middleware/error-handler.js";
@@ -25,11 +26,18 @@ const app = express();
 const staging = process.env.VEDAPI_STAGING === "true";
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
-app.use(helmet({
-  contentSecurityPolicy: {
-    directives: { connectSrc: ["'self'", "https://api.bigdatacloud.net/data/reverse-geocode-client"] },
-  },
-}));
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        connectSrc: [
+          "'self'",
+          "https://api.bigdatacloud.net/data/reverse-geocode-client",
+        ],
+      },
+    },
+  }),
+);
 app.use(
   cors({
     origin: process.env.WEB_URL || "http://localhost:5173",
@@ -52,6 +60,10 @@ app.get("/api/health", async (_req, res) => {
 });
 
 if (staging) app.use(stagingAccess(process.env.VEDAPI_STAGING_PASSWORD ?? ""));
+app.use(
+  ["/api/auth/register", "/api/auth/pending-documents"],
+  express.json({ limit: "6mb", inflate: false }),
+);
 app.use(express.json());
 
 app.use("/api/auth", authRoutes);
@@ -62,10 +74,11 @@ app.use("/api/specialties", specialtyRoutes);
 app.use("/api/services", serviceRoutes);
 app.use("/api/service-areas", serviceAreaRoutes);
 app.use("/api/availability", availabilityRoutes);
-app.use("/api/tracking",trackingRoutes);
-app.use("/api/clinic-providers",clinicProviderRoutes);
+app.use("/api/tracking", trackingRoutes);
+app.use("/api/clinic-providers", clinicProviderRoutes);
 app.use("/api/bookings", bookingRoutes);
 app.use("/api/intro-calls", introCallRoutes);
+app.use("/api/reception", receptionRoutes);
 app.use("/api/home-visits", homeVisitRoutes);
 
 if (staging) stagingWeb(app);

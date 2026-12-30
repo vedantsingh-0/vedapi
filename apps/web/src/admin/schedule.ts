@@ -45,6 +45,7 @@ export type Day = {
   hours: { startTime: string; endTime: string }[];
   blocks: { startTime: string | null; endTime: string | null }[];
   reserved: Reserved[];
+  calls?: { scheduledStart: string; scheduledEnd: string }[];
   home: string[];
   clinic: string[];
   ready: { home: boolean; clinic: boolean };

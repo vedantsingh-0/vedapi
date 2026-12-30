@@ -37,6 +37,39 @@ export function Application({
   profile: Applicant;
   done: (text: string) => void;
 }) {
+  const [files, setFiles] =
+    useState<{ kind: string; mime: string; data: string }[]>();
+  const [opened, setOpened] = useState<string[]>([]);
+  const hasCertificate = profile.documents?.some(
+    (d) => d.kind === "REGISTRATION",
+  );
+  const reviewed =
+    !!files?.some((d) => d.kind === "REGISTRATION") &&
+    files.every((d) => opened.includes(d.kind));
+  async function viewDocuments() {
+    setMessage("");
+    setBusy(true);
+    try {
+      const result = await api.get<{
+        documents: { kind: string; mime: string; data: string }[];
+      }>(
+        "/api/physiotherapists/" +
+          encodeURIComponent(profile.id) +
+          "/documents",
+      );
+      setFiles(result.documents);
+      if (!result.documents.length)
+        setMessage("No documents found. Refresh the application.");
+    } catch (e) {
+      setMessage(
+        e instanceof ApiError
+          ? e.message
+          : "Could not load the certificates. Try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   const [note, setNote] = useState("");
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,7 +87,7 @@ export function Application({
     if (
       busy ||
       disabled ||
-      (action === "VERIFIED" && (!checked || !complete)) ||
+      (action === "VERIFIED" && (!checked || !complete || !reviewed)) ||
       (action === "REJECTED" && !note.trim())
     )
       return;
@@ -76,6 +109,7 @@ export function Application({
           "/verification",
         {
           verificationStatus: action,
+          documentsChecked: approve && reviewed && checked,
           verificationNotes: note.trim() || null,
           reviewedAt: profile.updatedAt,
         },
@@ -150,6 +184,63 @@ export function Application({
         </>
       ) : (
         <>
+          <h3>Submitted certificates</h3>
+          {!hasCertificate ? (
+            <p role="alert">
+              No registration certificate on file. Ask the applicant to use “Add
+              a missing certificate” on the physiotherapist sign-in page.
+            </p>
+          ) : !files ? (
+            <button
+              type="button"
+              className="admin-link"
+              disabled={busy}
+              onClick={() => void viewDocuments()}
+            >
+              Review certificates ({profile.documents?.length})
+            </button>
+          ) : (
+            <div className="ad-certificates">
+              {files.map((f) => {
+                const label =
+                  f.kind === "REGISTRATION"
+                    ? "Registration certificate"
+                    : "Qualification certificate";
+                const pdf = f.mime === "application/pdf";
+                const uri = "data:" + f.mime + ";base64," + f.data;
+                return (
+                  <div key={f.kind}>
+                    <strong>{label}</strong>
+                    {pdf ? (
+                      <a
+                        className="admin-link"
+                        download={f.kind + ".pdf"}
+                        href={uri}
+                        onClick={() =>
+                          setOpened((current) => [...current, f.kind])
+                        }
+                      >
+                        Download PDF to check
+                      </a>
+                    ) : (
+                      <img
+                        alt={label}
+                        src={uri}
+                        onLoad={() =>
+                          setOpened((current) => [...current, f.kind])
+                        }
+                        onError={() =>
+                          setMessage(
+                            "Cannot display the certificate. Ask the applicant for a valid file.",
+                          )
+                        }
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {!complete ? (
             <p role="alert">Missing credentials. Approval is unavailable.</p>
           ) : (
@@ -157,7 +248,7 @@ export function Application({
               <input
                 type="checkbox"
                 checked={checked}
-                disabled={busy}
+                disabled={busy || !reviewed}
                 onChange={(e) => setChecked(e.target.checked)}
               />
               I checked the qualification and registration against the original
@@ -184,7 +275,7 @@ export function Application({
             <button
               type="button"
               className="primary"
-              disabled={busy || !checked || !complete}
+              disabled={busy || !checked || !complete || !reviewed}
               onClick={() => void review("VERIFIED")}
             >
               <ShieldCheck size={18} />

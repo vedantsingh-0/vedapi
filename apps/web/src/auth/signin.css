@@ -290,3 +290,22 @@
   font-weight: 400;
   line-height: 1.45;
 }
+.vd-box .vd-file {
+  display: block;
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #c8d4cc;
+  border-radius: 0.65rem;
+  margin-top: 0.45rem;
+  font: inherit;
+  font-weight: 400;
+}
+.vd-file::file-selector-button {
+  padding: 0.45rem 0.75rem;
+  border: none;
+  border-radius: 0.45rem;
+  background: #e5f3ec;
+  color: #0b523f;
+  cursor: pointer;
+  margin-right: 0.7rem;
+}

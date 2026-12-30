@@ -60,13 +60,20 @@ export function hasStoredSession(): boolean {
  * POST /api/auth/refresh  body { refreshToken }  -> { accessToken, refreshToken }.
  *
  * Uses raw fetch (never `request`) so it cannot trigger another refresh loop.
- * Returns false on any failure and never throws.
+ * Returns false for a revoked session; transient failures can be retried.
  */
 export async function refreshAccessToken(): Promise<boolean> {
   const refreshToken = localStorage.getItem(REFRESH_KEY);
   if (!refreshToken) return false;
   if (renewing?.token === refreshToken) return renewing.promise;
-  const promise = rotate(refreshToken);
+  // Read the current token inside the lock: another tab may have just rotated it.
+  const resume = () => {
+    const current = localStorage.getItem(REFRESH_KEY);
+    return current ? rotate(current) : Promise.resolve(false);
+  };
+  const promise = globalThis.navigator?.locks
+    ? navigator.locks.request("vedapi:session", resume).then((result) => result)
+    : resume();
   renewing = { token: refreshToken, promise };
   try {
     return await promise;
@@ -80,14 +87,26 @@ async function rotate(refreshToken: string): Promise<boolean> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken }),
+      signal: AbortSignal.timeout(20000),
     });
-    if (!res.ok) return false;
 
     const data = (await res.json()) as {
+      error?: { code?: string };
       accessToken?: string;
       refreshToken?: string;
     };
-    if (!data.accessToken || !data.refreshToken) return false;
+    if (
+      !res.ok &&
+      [
+        "ACCOUNT_SUSPENDED",
+        "INVALID_REFRESH_TOKEN",
+        "USER_NOT_FOUND",
+        "ACCOUNT_DISABLED",
+        "NOT_VERIFIED",
+      ].includes(data.error?.code ?? "")
+    )
+      return false;
+    if (!res.ok || !data.accessToken || !data.refreshToken) throw new Error();
 
     // A response that arrived after sign-out or a different sign-in must not restore the old account.
     if (localStorage.getItem(REFRESH_KEY) !== refreshToken) return false;
@@ -95,7 +114,11 @@ async function rotate(refreshToken: string): Promise<boolean> {
     persistRefresh(data.refreshToken);
     return true;
   } catch {
-    return false;
+    throw new ApiError(
+      503,
+      "SESSION_RETRY",
+      "Could not reconnect. Check your connection and try again.",
+    );
   }
 }
 

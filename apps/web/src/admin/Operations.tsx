@@ -16,6 +16,9 @@ import { Slots } from "./Slots";
 
 type View = "bookings" | "calls" | "slots" | "treatments";
 export function BookingItem({ item }: { item: Booking }) {
+  // The booking row holds a slot while the home visit awaits acceptance.
+  const current = item.homeVisit?.status ?? item.status;
+  const awaiting = current === "ASSIGNED" || current === "REQUESTED";
   const day = indiaDate(Date.parse(item.scheduledStart));
   const params = new URLSearchParams({
     view: "slots",
@@ -38,7 +41,9 @@ export function BookingItem({ item }: { item: Booking }) {
             {item.physiotherapist.displayName} · {visitName(item.visitType)}
           </small>
         </div>
-        <span className="ad-state">{visitStatus(item.status)}</span>
+        <span className={"ad-state" + (awaiting ? " ad-awaiting" : "")}>
+          {awaiting ? "Awaiting confirmation" : visitStatus(current)}
+        </span>
         <ChevronDown size={18} />
       </summary>
       <div className="ad-entry-body">
@@ -58,18 +63,27 @@ export function BookingItem({ item }: { item: Booking }) {
           {item.homeVisit && (
             <div>
               <dt>Home visit status</dt>
-              <dd>{visitStatus(item.homeVisit.status)}</dd>
+              <dd>{visitStatus(current)}</dd>
             </div>
           )}
         </dl>
+        {awaiting && (
+          <p>
+            Only {item.physiotherapist.displayName} can accept this visit in
+            Requests.
+          </p>
+        )}
         {item.statusHistory.length > 0 && (
           <div className="ad-history">
             <h3>Status history</h3>
             <ul>
               {item.statusHistory.map((event, idx) => (
                 <li key={idx}>
-                  {visitStatus(event.toStatus)} · {formatVisit(event.createdAt)}{" "}
-                  IST
+                  {event.toStatus === "ACCEPTED" &&
+                  item.visitType === "HOME_VISIT"
+                    ? "Awaiting confirmation"
+                    : visitStatus(event.toStatus)}{" "}
+                  · {formatVisit(event.createdAt)} IST
                 </li>
               ))}
             </ul>
@@ -93,7 +107,6 @@ function BookingList({ revision }: { revision: number }) {
   if (status) params.set("status", status);
   const result = useAdminData<Page<Booking>>("bookings?" + params, revision);
   const options = [
-    "REQUESTED",
     "ACCEPTED",
     "CONFIRMED",
     "RESCHEDULED",
@@ -135,7 +148,7 @@ function BookingList({ revision }: { revision: number }) {
             <option value="">All statuses</option>
             {options.map((s) => (
               <option key={s} value={s}>
-                {s === "ACCEPTED" ? "Accepted" : visitStatus(s)}
+                {s === "ACCEPTED" ? "Awaiting confirmation" : visitStatus(s)}
               </option>
             ))}
           </select>
@@ -224,7 +237,14 @@ function OtherList({
   );
   return (
     <>
-      <h2>{view === "calls" ? "Intro calls" : "Active treatments"}</h2>
+      <div className="ad-row">
+        <h2>{view === "calls" ? "Intro calls" : "Active treatments"}</h2>
+        {view === "calls" && (
+          <Link className="admin-link" to="/receptionist">
+            View callback numbers and manage calls <ArrowRight size={17} />
+          </Link>
+        )}
+      </div>
       {result?.error ? (
         <p className="admin-error" role="alert">
           {result.error}

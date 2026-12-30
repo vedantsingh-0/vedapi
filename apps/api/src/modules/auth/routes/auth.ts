@@ -1,12 +1,32 @@
+import { addMissingDocuments } from "../../physiotherapist/documents.js";
 import { Router } from "express";
-import { registerController, loginController, refreshController, logoutController, logoutAllController, meController } from "../controllers/auth.js";
+import {
+  registerController,
+  loginController,
+  refreshController,
+  logoutController,
+  logoutAllController,
+  meController,
+} from "../controllers/auth.js";
 import { validate } from "../../../common/middleware/validate.js";
 import { authenticate } from "../middleware/auth.js";
-import { registerSchema, loginSchema, refreshSchema, logoutSchema } from "../schemas/auth.js";
+import {
+  registerSchema,
+  loginSchema,
+  refreshSchema,
+  logoutSchema,
+} from "../schemas/auth.js";
 
 const router = Router();
 
 router.post("/register", validate(registerSchema), registerController);
+router.post("/pending-documents", (req, res, next) => {
+  void addMissingDocuments(req.body)
+    .then(() =>
+      res.status(201).json({ message: "Documents submitted for review." }),
+    )
+    .catch(next);
+});
 router.post("/login", validate(loginSchema), loginController);
 router.post("/refresh", validate(refreshSchema), refreshController);
 router.post("/logout", validate(logoutSchema), logoutController);

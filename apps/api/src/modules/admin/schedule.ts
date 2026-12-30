@@ -54,7 +54,21 @@ export async function bookings(query: unknown) {
   const times = filters.date && boundaries(filters.date);
   const where: Prisma.BookingWhereInput = {
     physiotherapistId: filters.provider,
-    status: filters.status,
+    ...(filters.status === "ACCEPTED"
+      ? {
+          OR: [
+            { status: "REQUESTED" },
+            { status: "ACCEPTED", homeVisit: { status: "ASSIGNED" } },
+          ],
+        }
+      : filters.status === "CONFIRMED"
+        ? {
+            OR: [
+              { status: "CONFIRMED" },
+              { status: "ACCEPTED", visitType: "CLINIC_VISIT" },
+            ],
+          }
+        : { status: filters.status }),
     ...(times ? { scheduledStart: { gte: times.start, lt: times.end } } : {}),
   };
   const [items, total] = await Promise.all([
@@ -179,7 +193,7 @@ export async function slots(query: unknown) {
       "Choose an active, approved physiotherapist.",
     );
   const { start, end } = boundaries(input.date);
-  const [hours, reserved] = await Promise.all([
+  const [hours, reserved, calls] = await Promise.all([
     workingDay(input.date, clinician.id),
     prisma.booking.findMany({
       where: {
@@ -194,7 +208,16 @@ export async function slots(query: unknown) {
         scheduledEnd: true,
         visitType: true,
         status: true,
+        homeVisit: { select: { status: true } },
       },
+    }),
+    prisma.introCall.findMany({
+      where: {
+        physiotherapistId: clinician.id,
+        status: "CONFIRMED",
+        preferredAt: { gte: start, lt: end },
+      },
+      select: { preferredAt: true },
     }),
   ]);
   const now = new Date();
@@ -214,6 +237,9 @@ export async function slots(query: unknown) {
           tick + minutes,
           hours.slots,
           hours.exceptions,
+        ) ||
+        calls.some(
+          (c) => c.preferredAt < until && +c.preferredAt + 1800000 > +from,
         ) ||
         reserved.some(
           (row) => row.scheduledStart < until && row.scheduledEnd > from,
@@ -241,7 +267,14 @@ export async function slots(query: unknown) {
       startTime,
       endTime,
     })),
-    reserved,
+    reserved: reserved.map(({ homeVisit, ...visit }) => ({
+      ...visit,
+      status: homeVisit?.status ?? visit.status,
+    })),
+    calls: calls.map((c) => ({
+      scheduledStart: c.preferredAt,
+      scheduledEnd: new Date(+c.preferredAt + 1800000),
+    })),
     services,
     areas: clinician.serviceAreas,
     ready,

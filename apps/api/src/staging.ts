@@ -41,11 +41,9 @@ export function stagingAccess(password: string): RequestHandler {
     }
     if (!req.path.startsWith("/api/"))
       res.set("WWW-Authenticate", 'Basic realm="Vedapi staging"');
-    res
-      .status(401)
-      .json({
-        error: "Staging access required. Reopen the dashboard to sign in.",
-      });
+    res.status(401).json({
+      error: "Staging access required. Reopen the dashboard to sign in.",
+    });
   };
 }
 
@@ -55,7 +53,16 @@ export function stagingWeb(app: Express) {
     throw new Error("Build the web app before starting staging");
   app.use(express.static(root, { index: false, redirect: false }));
   app.get(
-    ["/", "/login", "/patient", "/patient/dashboard", "/visits", "/dashboard", "/admin"],
+    [
+      "/",
+      "/login",
+      "/patient",
+      "/patient/dashboard",
+      "/visits",
+      "/dashboard",
+      "/admin",
+      "/receptionist",
+    ],
     (_, res) => {
       res.sendFile(root + "index.html");
     },

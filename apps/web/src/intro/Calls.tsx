@@ -228,7 +228,8 @@ function CallForm({
         {busy ? "Sending…" : "Request free call"}
       </button>
       <p className="ws-muted">
-        Your physiotherapist must confirm the time. No payment is required.
+        The receptionist or your physiotherapist will confirm the time. No
+        payment is required.
       </p>
     </form>
   );

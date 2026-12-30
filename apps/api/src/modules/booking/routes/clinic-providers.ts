@@ -60,6 +60,12 @@ router.get("/", authenticate, authorize("PATIENT"), async (req, res, next) => {
             service: { isActive: true, visitType: "CLINIC_VISIT" },
           },
         },
+        introCalls: {
+          none: {
+            status: "CONFIRMED",
+            preferredAt: { gt: new Date(+start - 1800000), lt: end },
+          },
+        },
         bookings: {
           none: {
             status: {

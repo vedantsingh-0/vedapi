@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { AuthContext } from "@/auth/useAuth";
 import type { AuthUser } from "@/auth/context";
+import { CallRow } from "@/admin/Reception";
 import AdminPage from "@/pages/AdminPage";
 import { BookingItem } from "@/admin/Operations";
 import { DaySummary } from "@/admin/Slots";
@@ -51,7 +52,7 @@ const render = (current: AuthUser | null, url = "/admin") =>
           registerPatient: vi.fn(),
         }}
       >
-        <AdminPage />
+        <AdminPage reception={url === "/receptionist"} />
       </AuthContext.Provider>
     </MemoryRouter>,
   );
@@ -65,6 +66,38 @@ it("keeps the admin desk separate from other roles and public signup", () => {
   }
   expect(render(user)).toContain("Filter by review status");
 });
+it("shows the receptionist panel only to permitted staff", () => {
+  const staff = { ...user, role: "RECEPTIONIST", clinicId: "test" };
+  expect(render(staff, "/receptionist")).toContain("Intro calls");
+  expect(render(staff)).not.toContain("Filter by review status");
+  expect(render(user, "/receptionist")).toContain("Administration");
+  expect(render({ ...user, role: "PATIENT" }, "/receptionist")).not.toContain(
+    "Loading calls",
+  );
+  expect(render(null, "/receptionist")).toContain("Receptionist sign in");
+});
+it("shows the callback number, warns of a clash and does not confirm a conflicting call", () => {
+  const html = renderToStaticMarkup(
+    <CallRow
+      refresh={vi.fn()}
+      call={{
+        id: "test",
+        status: "REQUESTED",
+        preferredAt: "2099-01-01T04:30:00.000Z",
+        phone: "9000000000",
+        conflict: true,
+        patient: { firstName: "Test", lastName: "Caller" },
+        physiotherapist: { displayName: "Test provider" },
+        service: { name: "Test treatment" },
+      }}
+    />,
+  );
+  expect(html).toContain("Test Caller");
+  expect(html).toContain("tel:+919000000000");
+  expect(html).toContain("overlaps a visit");
+  expect(html).toContain("Change time");
+  expect(html).not.toContain("Confirm call");
+});
 it("shows the professional number, while withholding the internal ID until approval", () => {
   const pending = renderToStaticMarkup(
     <Application profile={profile} done={vi.fn()} />,
@@ -73,6 +106,15 @@ it("shows the professional number, while withholding the internal ID until appro
   expect(pending).not.toContain("VDP-");
   expect(pending).toContain("I checked the qualification");
   expect(pending).toContain("disabled");
+  expect(pending).toContain("No registration certificate on file");
+  expect(
+    renderToStaticMarkup(
+      <Application
+        profile={{ ...profile, documents: [{ kind: "REGISTRATION" }] }}
+        done={vi.fn()}
+      />,
+    ),
+  ).toContain("Review certificates");
   const approved = renderToStaticMarkup(
     <MemoryRouter>
       <Application
@@ -139,6 +181,14 @@ it("shows the booking and date in IST and links to the right clinician's open sl
   expect(html).toContain("date=2026-12-31");
   expect(html).toContain("provider=test-provider");
   expect(html).toContain("Status history");
+  const waiting = renderToStaticMarkup(
+    <MemoryRouter>
+      <BookingItem item={{ ...visit, homeVisit: { status: "ASSIGNED" } }} />
+    </MemoryRouter>,
+  );
+  expect(waiting).toContain("Awaiting confirmation");
+  expect(waiting).not.toContain("Confirmed");
+  expect(waiting).toContain("Requests");
   const data: Day = {
     provider: visit.physiotherapist,
     date: "2026-12-31",

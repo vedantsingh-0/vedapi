@@ -48,9 +48,15 @@ export function DaySummary({ data, home }: { data: Day; home: boolean }) {
             {visitName(visit.visitType)} · {visitStatus(visit.status)}
           </p>
         ))}
-        {!data.blocks.length && !data.reserved.length && (
-          <p>No bookings or blocks on this date.</p>
-        )}
+        {data.calls?.map((call, i) => (
+          <p key={"call" + i}>
+            {time(call.scheduledStart)} – {time(call.scheduledEnd)} · Confirmed
+            intro call
+          </p>
+        ))}
+        {!data.blocks.length &&
+          !data.reserved.length &&
+          !data.calls?.length && <p>No bookings or blocks on this date.</p>}
       </section>
       <section className="ad-sheet">
         <h3>Available start times</h3>

@@ -9,7 +9,24 @@ export function errorHandler(
   res: Response,
   _next: NextFunction,
 ): void {
-  console.error(err);
+  // Never log request bodies, including invalid JSON with credentials or certificates.
+  if (
+    "status" in err &&
+    (err.status === 413 || err.status === 400 || err.status === 415)
+  ) {
+    res
+      .status(err.status)
+      .json({
+        error: {
+          code: "INVALID_BODY",
+          message:
+            err.status === 413
+              ? "Upload files of up to 2 MB each."
+              : "Invalid request body.",
+        },
+      });
+    return;
+  }
 
   if (err instanceof ApiError) {
     res.status(err.statusCode).json(formatErrorResponse(err));
@@ -23,7 +40,11 @@ export function errorHandler(
     }));
     res
       .status(400)
-      .json(formatErrorResponse(ApiError.badRequest("VALIDATION_ERROR", "Invalid input", details)));
+      .json(
+        formatErrorResponse(
+          ApiError.badRequest("VALIDATION_ERROR", "Invalid input", details),
+        ),
+      );
     return;
   }
 
@@ -44,5 +65,9 @@ export function errorHandler(
 
   res
     .status(500)
-    .json(formatErrorResponse(ApiError.internal("INTERNAL_ERROR", "Internal server error")));
+    .json(
+      formatErrorResponse(
+        ApiError.internal("INTERNAL_ERROR", "Internal server error"),
+      ),
+    );
 }

@@ -11,6 +11,8 @@ import {
   Stethoscope,
   Gift,
 } from "lucide-react";
+import { documents } from "./documentFiles";
+import { DocumentFields } from "./Documents";
 import { api, ApiError } from "@/api/client";
 import "@/visits/vedapi.css";
 import "./signin.css";
@@ -39,6 +41,7 @@ export function SignIn({
   const registering = !demo && params.get("mode") === "register";
   const role = signInRole(params.get("role"), registering ? undefined : from);
   const patient = role === "PATIENT";
+  const uploading = !demo && !patient && params.get("mode") === "documents";
   const applying = registering && !patient;
   useEffect(() => {
     document.title =
@@ -62,7 +65,7 @@ export function SignIn({
   const [submitted, setSubmitted] = useState(false);
   const home = demo ? "/login" : "/";
   function choose(next: PortalRole) {
-    if (next === role && !registering) return;
+    if (next === role && !registering && !uploading) return;
     setParams({ role: next.toLowerCase() }, { replace: true });
     setEmail("");
     setPassword("");
@@ -73,7 +76,7 @@ export function SignIn({
   }
   function toggle() {
     setParams(
-      registering
+      registering || uploading
         ? { role: role.toLowerCase() }
         : { mode: "register", role: role.toLowerCase() },
       {
@@ -104,7 +107,17 @@ export function SignIn({
     }
     setBusy(true);
     try {
-      if (applying) {
+      if (uploading) {
+        const files = await documents(new FormData(e.currentTarget));
+        await api.post(
+          "/api/auth/pending-documents",
+          { email: email.trim(), password, documents: files },
+          false,
+        );
+        setPassword("");
+        setReveal(false);
+        setSubmitted(true);
+      } else if (applying) {
         const data = new FormData(e.currentTarget);
         const field = (key: string) => String(data.get(key) ?? "").trim();
         const professional = {
@@ -129,7 +142,7 @@ export function SignIn({
             name: name.trim(),
             email: email.trim(),
             password,
-            professional,
+            professional: { ...professional, documents: await documents(data) },
           },
           false,
         );
@@ -192,20 +205,24 @@ export function SignIn({
         )}
         <div className="vd-box">
           <h1>
-            {applying
-              ? "Join as a physiotherapist"
-              : registering
-                ? "Create your account"
-                : "Welcome back"}
+            {uploading
+              ? "Add a missing certificate"
+              : applying
+                ? "Join as a physiotherapist"
+                : registering
+                  ? "Create your account"
+                  : "Welcome back"}
           </h1>
           <p>
-            {applying
-              ? "Submit your details for review. You can sign in after approval."
-              : registering
-                ? "Register as a patient to book your first visit."
-                : "Choose your role to continue."}
+            {uploading
+              ? "Use the email and password from your pending application. This does not sign you in."
+              : applying
+                ? "Submit your details for review. You can sign in after approval."
+                : registering
+                  ? "Register as a patient to book your first visit."
+                  : "Choose your role to continue."}
           </p>
-          {!registering && (
+          {!registering && !uploading && (
             <div className="vd-roles" role="group" aria-label="Account role">
               <button
                 type="button"
@@ -238,10 +255,14 @@ export function SignIn({
               {error}
             </p>
           )}
-          {applying && submitted ? (
+          {(applying || uploading) && submitted ? (
             <p className="vd-demo" role="status">
-              <strong>Application submitted.</strong> Contact your clinic or
-              Vedapi to arrange verification. Your account is pending approval.
+              <strong>
+                {uploading
+                  ? "Certificates submitted."
+                  : "Application submitted."}
+              </strong>{" "}
+              Your application is waiting for the admin to review it.
             </p>
           ) : (
             <form onSubmit={submit}>
@@ -311,6 +332,7 @@ export function SignIn({
                     </label>
                   </>
                 )}
+                {(applying || uploading) && <DocumentFields />}
                 <label htmlFor="email">
                   Email address
                   <span className="vd-input">
@@ -415,7 +437,7 @@ export function SignIn({
                 <button type="submit" className="primary" disabled={busy}>
                   {busy
                     ? "Please wait…"
-                    : applying
+                    : applying || uploading
                       ? "Submit for verification"
                       : registering
                         ? "Create patient account"
@@ -427,14 +449,29 @@ export function SignIn({
           )}
           {!demo && (
             <p className="vd-switch">
-              {registering ? "Already have an account?" : "New to Vedapi?"}{" "}
+              {registering || uploading
+                ? "Already have an account?"
+                : "New to Vedapi?"}{" "}
               <button type="button" onClick={toggle} disabled={busy}>
-                {registering
+                {registering || uploading
                   ? "Sign in"
                   : patient
                     ? "Create a patient account"
                     : "Create a physiotherapist account"}
               </button>
+            </p>
+          )}
+          {!demo && !patient && !uploading && !submitted && (
+            <p className="vd-switch">
+              <Link to="/login?role=physiotherapist&mode=documents">
+                Already applied? Add a missing certificate
+              </Link>
+            </p>
+          )}
+          {!demo && !registering && !uploading && (
+            <p className="vd-switch">
+              <Link to="/receptionist">Receptionist sign in</Link> ·{" "}
+              <Link to="/admin">Admin sign in</Link>
             </p>
           )}
           {demo && (

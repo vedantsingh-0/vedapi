@@ -1,25 +1,45 @@
+import { documentsSchema } from "../../physiotherapist/documents.js";
 import { z } from "zod";
 
 export const registerSchema = z.object({
-  body: z.object({
-    name: z.string().trim().min(2).max(100),
-    email: z.string().email(),
-    phone: z.string().min(10).max(15).optional(),
-    password: z.string().min(8).max(100).refine((value) => Buffer.byteLength(value) <= 72),
-    role: z.enum(["PATIENT", "PHYSIOTHERAPIST", "RECEPTIONIST"]).default("PATIENT"),
-    referralCode: z.string().trim().regex(/^[a-fA-F0-9]{12}$/).optional(),
-    clinicId: z.string().cuid().optional(),
-    professional: z.object({
-      qualification: z.string().trim().min(2).max(200),
-      institution: z.string().trim().min(2).max(200),
-      licenseNumber: z.string().trim().min(3).max(100),
-    }).strict().optional(),
-  }).strict().refine(
-    (body) => body.role === "PHYSIOTHERAPIST"
-      ? !!body.professional && !body.clinicId
-      : !body.professional,
-    { path: ["professional"], message: "Enter your professional details without selecting a clinic." },
-  ),
+  body: z
+    .object({
+      name: z.string().trim().min(2).max(100),
+      email: z.string().email(),
+      phone: z.string().min(10).max(15).optional(),
+      password: z
+        .string()
+        .min(8)
+        .max(100)
+        .refine((value) => Buffer.byteLength(value) <= 72),
+      role: z.enum(["PATIENT", "PHYSIOTHERAPIST"]).default("PATIENT"),
+      referralCode: z
+        .string()
+        .trim()
+        .regex(/^[a-fA-F0-9]{12}$/)
+        .optional(),
+      clinicId: z.string().cuid().optional(),
+      professional: z
+        .object({
+          documents: documentsSchema,
+          qualification: z.string().trim().min(2).max(200),
+          institution: z.string().trim().min(2).max(200),
+          licenseNumber: z.string().trim().min(3).max(100),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict()
+    .refine(
+      (body) =>
+        body.role === "PHYSIOTHERAPIST"
+          ? !!body.professional && !body.clinicId
+          : !body.professional,
+      {
+        path: ["professional"],
+        message: "Enter your professional details without selecting a clinic.",
+      },
+    ),
 });
 
 export const loginSchema = z.object({

@@ -100,10 +100,17 @@ describe("Patient dashboard", () => {
     expect(render("/login?role=physiotherapist", false)).toContain(
       "Create a physiotherapist account",
     );
-    const application = render("/login?mode=register&role=physiotherapist", false);
+    const application = render(
+      "/login?mode=register&role=physiotherapist",
+      false,
+    );
     expect(application).toContain("Submit for verification");
     expect(application).toContain("Professional registration number");
     expect(application).toContain("Qualification");
+    expect(application).toContain("Registration certificate");
+    const missing = render("/login?role=physiotherapist&mode=documents", false);
+    expect(missing).toContain("Registration certificate");
+    expect(missing).not.toContain("Confirm password");
     expect(application).not.toContain("Referral code");
     expect(physio).not.toContain("Create a physiotherapist account");
     const invite = render("/login?mode=register&ref=ab12cd34ef56", false);
@@ -112,6 +119,7 @@ describe("Patient dashboard", () => {
   it("uses authenticated account roles for destinations and defaults safely for other roles", () => {
     expect(dashboardFor("PATIENT")).toBe("/visits");
     expect(dashboardFor("PHYSIOTHERAPIST")).toBe("/dashboard");
+    expect(dashboardFor("RECEPTIONIST")).toBe("/receptionist");
     expect(dashboardFor("PLATFORM_ADMIN")).toBe("/admin");
     expect(signInRole(null, "/dashboard")).toBe("PHYSIOTHERAPIST");
     expect(signInRole("patient", "/dashboard")).toBe("PATIENT");
@@ -145,6 +153,31 @@ describe("Session refresh", () => {
       await Promise.all([refreshAccessToken(), refreshAccessToken()]),
     ).toEqual([true, true]);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it("preserves the saved session through a network or staging gateway failure", async () => {
+    const { fetch, storage } = stub();
+    fetch
+      .mockRejectedValueOnce(new TypeError("Offline"))
+      .mockResolvedValueOnce(
+        Response.json({ error: "Staging access required" }, { status: 401 }),
+      );
+    for (let i = 0; i < 2; i++) {
+      await expect(refreshAccessToken()).rejects.toMatchObject({
+        code: "SESSION_RETRY",
+      });
+      expect(storage.get("physioflow_refresh_token")).toBe("refresh");
+    }
+    expect(await refreshAccessToken()).toBe(true);
+  });
+  it("recognizes a revoked refresh token", async () => {
+    const { fetch } = stub();
+    fetch.mockResolvedValueOnce(
+      Response.json(
+        { error: { code: "INVALID_REFRESH_TOKEN" } },
+        { status: 401 },
+      ),
+    );
+    expect(await refreshAccessToken()).toBe(false);
   });
   it("does not restore a signed-out account after a late response", async () => {
     const { storage } = stub();
@@ -191,20 +224,29 @@ describe("Clinic booking and home tracking", () => {
 });
 
 it("offers a clinic alternative only when the home address is outside the launch area", () => {
-  const message = renderToStaticMarkup(<CoverageNotice outsideCoverage locality="Sundarpur" />);
+  const message = renderToStaticMarkup(
+    <CoverageNotice outsideCoverage locality="Sundarpur" />,
+  );
   expect(message).toContain("Coming soon");
   expect(message).toContain("Sundarpur");
   expect(message).toContain("book a clinic visit");
-  expect(renderToStaticMarkup(<CoverageNotice outsideCoverage={false} />)).toBe("");
+  expect(renderToStaticMarkup(<CoverageNotice outsideCoverage={false} />)).toBe(
+    "",
+  );
 });
 
 it("keeps the saved locality separate from the street and suggests Nagwa when editing", () => {
   const form = renderToStaticMarkup(
     <AddressForm
       initial={{
-        id: "home", label: "Home", addressLine1: "Sample street, Nagwa",
-        locality: "Sundarpur", city: "Varanasi", state: "Uttar Pradesh",
-        postalCode: "221005", addressLine2: null,
+        id: "home",
+        label: "Home",
+        addressLine1: "Sample street, Nagwa",
+        locality: "Sundarpur",
+        city: "Varanasi",
+        state: "Uttar Pradesh",
+        postalCode: "221005",
+        addressLine2: null,
       }}
       onAdd={vi.fn()}
       onClose={vi.fn()}

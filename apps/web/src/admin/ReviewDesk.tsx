@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   CalendarDays,
@@ -202,6 +202,9 @@ export function ReviewDesk({
             <CalendarDays size={17} />
             Available slots
           </button>
+          <Link className="admin-link" to="/receptionist">
+            Receptionist
+          </Link>
         </nav>
         {view !== "applications" ? (
           <Operations view={view} revision={revision} />
@@ -325,7 +328,7 @@ export function ReviewDesk({
                 </section>
                 {profile && (
                   <Application
-                    key={profile.id}
+                    key={profile.id + profile.updatedAt}
                     profile={profile}
                     done={(message) => change(filter, name, page, message)}
                   />

@@ -1,3 +1,4 @@
+import { reviewDocuments } from "../documents.js";
 import { Router } from "express";
 import {
   getMyProfileController,
@@ -25,12 +26,53 @@ router.use(authenticate);
 
 // Physiotherapist self-service endpoints
 router.get("/me", authorize("PHYSIOTHERAPIST"), getMyProfileController);
-router.patch("/me", authorize("PHYSIOTHERAPIST"), validate(updatePhysiotherapistProfileSchema), updateMyProfileController);
-router.post("/me/submit-verification", authorize("PHYSIOTHERAPIST"), validate(submitForVerificationSchema), submitForVerificationController);
+router.patch(
+  "/me",
+  authorize("PHYSIOTHERAPIST"),
+  validate(updatePhysiotherapistProfileSchema),
+  updateMyProfileController,
+);
+router.post(
+  "/me/submit-verification",
+  authorize("PHYSIOTHERAPIST"),
+  validate(submitForVerificationSchema),
+  submitForVerificationController,
+);
 
 // Admin endpoints for clinic physiotherapists
-router.get("/", authorize("CLINIC_ADMIN", "PLATFORM_ADMIN"), validate(listPhysiotherapistsQuerySchema), listPhysiotherapistsController);
-router.get("/:id", authorize("CLINIC_ADMIN", "PHYSIOTHERAPIST", "RECEPTIONIST", "PLATFORM_ADMIN"), validate(physiotherapistIdParamSchema), getPhysiotherapistController);
-router.patch("/:id/verification", authorize("CLINIC_ADMIN", "PLATFORM_ADMIN"), validate(adminReviewVerificationSchema), adminReviewVerificationController);
+router.get(
+  "/",
+  authorize("CLINIC_ADMIN", "PLATFORM_ADMIN"),
+  validate(listPhysiotherapistsQuerySchema),
+  listPhysiotherapistsController,
+);
+router.get(
+  "/:id",
+  authorize(
+    "CLINIC_ADMIN",
+    "PHYSIOTHERAPIST",
+    "RECEPTIONIST",
+    "PLATFORM_ADMIN",
+  ),
+  validate(physiotherapistIdParamSchema),
+  getPhysiotherapistController,
+);
+router.get(
+  "/:id/documents",
+  authorize("PLATFORM_ADMIN"),
+  validate(physiotherapistIdParamSchema),
+  (req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    void reviewDocuments(req.params.id)
+      .then((documents) => res.json({ documents }))
+      .catch(next);
+  },
+);
+router.patch(
+  "/:id/verification",
+  authorize("PLATFORM_ADMIN"),
+  validate(adminReviewVerificationSchema),
+  adminReviewVerificationController,
+);
 
 export default router;

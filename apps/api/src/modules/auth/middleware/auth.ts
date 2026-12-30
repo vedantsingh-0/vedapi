@@ -19,7 +19,12 @@ export async function authenticate(
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    next(ApiError.unauthorized("UNAUTHORIZED", "Missing or invalid authorization header"));
+    next(
+      ApiError.unauthorized(
+        "UNAUTHORIZED",
+        "Missing or invalid authorization header",
+      ),
+    );
     return;
   }
 
@@ -27,19 +32,66 @@ export async function authenticate(
   const payload = verifyAccessToken(token);
 
   if (!payload) {
-    next(ApiError.unauthorized("TOKEN_EXPIRED", "Access token expired or invalid"));
+    next(
+      ApiError.unauthorized("TOKEN_EXPIRED", "Access token expired or invalid"),
+    );
     return;
   }
 
+  if (payload.role === "RECEPTIONIST") {
+    try {
+      const staff =
+        payload.clinicId &&
+        (await prisma.user.findFirst({
+          where: {
+            id: payload.sub,
+            role: "RECEPTIONIST",
+            accountStatus: "ACTIVE",
+            clinicId: payload.clinicId,
+            clinic: { isActive: true },
+          },
+          select: { callDeskOnly: true },
+        }));
+      if (!staff)
+        return next(
+          ApiError.forbidden(
+            "STAFF_ACCESS_REVOKED",
+            "Reception access is no longer active.",
+          ),
+        );
+      if (
+        staff.callDeskOnly &&
+        !["/api/auth", "/api/reception"].includes(req.baseUrl)
+      )
+        return next(
+          ApiError.forbidden(
+            "CALLS_ONLY",
+            "This account can only manage intro calls.",
+          ),
+        );
+    } catch (error) {
+      return next(error);
+    }
+  }
   // A revoked administrator cannot continue using a previously issued token.
   if (payload.role === "PLATFORM_ADMIN" || payload.role === "CLINIC_ADMIN") {
     try {
       const admin = await prisma.user.findFirst({
-        where: { id: payload.sub, role: payload.role, accountStatus: "ACTIVE", clinicId: payload.clinicId },
+        where: {
+          id: payload.sub,
+          role: payload.role,
+          accountStatus: "ACTIVE",
+          clinicId: payload.clinicId,
+        },
         select: { id: true },
       });
       if (!admin) {
-        next(ApiError.forbidden("ADMIN_ACCESS_REVOKED", "Administrator access is no longer active."));
+        next(
+          ApiError.forbidden(
+            "ADMIN_ACCESS_REVOKED",
+            "Administrator access is no longer active.",
+          ),
+        );
         return;
       }
     } catch (error) {
@@ -52,14 +104,21 @@ export async function authenticate(
     try {
       const approved = await prisma.user.findFirst({
         where: {
-          id: payload.sub, role: "PHYSIOTHERAPIST", clinicId: payload.clinicId,
+          id: payload.sub,
+          role: "PHYSIOTHERAPIST",
+          clinicId: payload.clinicId,
           accountStatus: "ACTIVE",
           physiotherapist: { isActive: true, verificationStatus: "VERIFIED" },
         },
         select: { id: true },
       });
       if (!approved) {
-        next(ApiError.forbidden("NOT_VERIFIED", "This clinician account is not approved for access."));
+        next(
+          ApiError.forbidden(
+            "NOT_VERIFIED",
+            "This clinician account is not approved for access.",
+          ),
+        );
         return;
       }
     } catch (error) {

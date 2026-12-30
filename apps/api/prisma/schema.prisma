@@ -104,6 +104,7 @@ model User {
   email         String        @unique
   phone         String?       @unique
   passwordHash  String
+  callDeskOnly  Boolean       @default(false)
   role          Role
   accountStatus AccountStatus @default(PENDING_VERIFICATION)
   emailVerified DateTime?
@@ -215,6 +216,7 @@ model Physiotherapist {
   clinic                 Clinic?                    @relation(fields: [clinicId], references: [id], onDelete: Restrict)
   user                   User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
   introCalls             IntroCall[]
+  documents              ProfessionalDocument[]
   specialties            PhysiotherapistSpecialty[]
   services               PhysiotherapistService[]
   serviceAreas           ServiceArea[]
@@ -605,4 +607,17 @@ model IntroCall {
   @@index([patientId, preferredAt])
   @@index([physiotherapistId, preferredAt])
   @@map("intro_calls")
+}
+
+model ProfessionalDocument {
+  id                String   @id @default(cuid())
+  physiotherapistId String
+  kind              String
+  mime              String
+  encrypted         Bytes
+  createdAt         DateTime @default(now())
+  physiotherapist   Physiotherapist @relation(fields: [physiotherapistId], references: [id], onDelete: Cascade)
+
+  @@unique([physiotherapistId, kind])
+  @@map("professional_documents")
 }

@@ -193,16 +193,53 @@ describe("Therapist availability", () => {
 });
 describe("Patient home visit flow", () => {
   it("requires an independent clinician application and approval before granting a session", async () => {
-    const credentials = { email: run + "clinician@example.test", password: randomUUID() };
-    const applicant = {
-      ...credentials, role: "PHYSIOTHERAPIST", name: "Test applicant",
-      professional: { qualification: "BPT", institution: "Test institution", licenseNumber: run },
+    const credentials = {
+      email: run + "clinician@example.test",
+      password: randomUUID(),
     };
-    const register = (body: object) => request(app).post("/api/auth/register").send(body);
-    await register({ ...applicant, role: "PLATFORM_ADMIN", professional: undefined }).expect(400);
+    const registration = {
+      mime: "application/pdf",
+      data: Buffer.from("%PDF-1.4\nSample certificate").toString("base64"),
+    };
+    const applicant = {
+      ...credentials,
+      role: "PHYSIOTHERAPIST",
+      name: "Test applicant",
+      professional: {
+        qualification: "BPT",
+        institution: "Test institution",
+        licenseNumber: run,
+        documents: { registration },
+      },
+    };
+    const register = (body: object) =>
+      request(app).post("/api/auth/register").send(body);
+    await register({
+      ...applicant,
+      role: "PLATFORM_ADMIN",
+      professional: undefined,
+    }).expect(400);
     await register({ ...applicant, professional: undefined }).expect(400);
-    await register({ ...applicant, verificationStatus: "VERIFIED" }).expect(400);
+    await register({ ...applicant, verificationStatus: "VERIFIED" }).expect(
+      400,
+    );
     await register({ ...applicant, clinicId: provider }).expect(400);
+    await register({
+      ...applicant,
+      role: "RECEPTIONIST",
+      professional: undefined,
+    }).expect(400);
+    await register({
+      ...applicant,
+      professional: { ...applicant.professional, documents: undefined },
+    }).expect(400);
+    await register({
+      ...applicant,
+      professional: {
+        ...applicant.professional,
+        documents: { registration: { ...registration, mime: "image/png" } },
+      },
+    }).expect(400);
     const signup = await register(applicant).expect(201);
     const user = signup.body.user;
     users.push(user.id);
@@ -210,90 +247,261 @@ describe("Patient home visit flow", () => {
     expect(signup.body).not.toHaveProperty("accessToken");
     expect(signup.body).not.toHaveProperty("refreshToken");
     expect(await db.refreshToken.count({ where: { userId: user.id } })).toBe(0);
-    const profile = await db.physiotherapist.findUniqueOrThrow({ where: { userId: user.id } });
-    expect(profile).toMatchObject({ ...applicant.professional, verificationStatus: "PENDING" });
+    const profile = await db.physiotherapist.findUniqueOrThrow({
+      where: { userId: user.id },
+    });
+    expect(profile).toMatchObject({
+      licenseNumber: run,
+      qualification: "BPT",
+      institution: "Test institution",
+      verificationStatus: "PENDING",
+    });
+    const file = await db.professionalDocument.findFirstOrThrow({
+      where: { physiotherapistId: profile.id },
+    });
+    expect(file.encrypted.includes(Buffer.from("Sample certificate"))).toBe(
+      false,
+    );
     const login = () => request(app).post("/api/auth/login").send(credentials);
     await login().expect(403);
     const review = (access: string, verificationStatus: string) =>
-      request(app).patch("/api/physiotherapists/" + profile.id + "/verification")
-        .set("Authorization", auth(access)).send({ verificationStatus });
+      request(app)
+        .patch("/api/physiotherapists/" + profile.id + "/verification")
+        .set("Authorization", auth(access))
+        .send({ verificationStatus, documentsChecked: true });
     await review(patient, "VERIFIED").expect(403);
     await review(therapist, "VERIFIED").expect(403);
     const admin = await person("PLATFORM_ADMIN", "reviewer");
-    const queue = await request(app).get("/api/physiotherapists")
+    const queue = await request(app)
+      .get("/api/physiotherapists")
       .query({ verificationStatus: "PENDING", name: "Test applicant" })
-      .set("Authorization", auth(admin.token)).expect(200);
-    expect(queue.body.physiotherapists).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: profile.id, licenseNumber: run, _count: {
-        services: 0, serviceAreas: 0, availabilitySlots: 0,
-      } }),
-    ]));
+      .set("Authorization", auth(admin.token))
+      .expect(200);
+    expect(queue.body.physiotherapists).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: profile.id,
+          licenseNumber: run,
+          _count: {
+            services: 0,
+            serviceAreas: 0,
+            availabilitySlots: 0,
+          },
+        }),
+      ]),
+    );
     expect(JSON.stringify(queue.body)).not.toContain("passwordHash");
+    expect(JSON.stringify(queue.body)).not.toContain(registration.data);
+    const docs = (token: string) =>
+      request(app)
+        .get("/api/physiotherapists/" + profile.id + "/documents")
+        .set("Authorization", auth(token));
+    await docs(patient).expect(403);
+    await docs(therapist).expect(403);
+    const files = await docs(admin.token).expect(200);
+    expect(files.headers["cache-control"]).toContain("no-store");
+    expect(files.body.documents).toEqual([
+      { ...registration, kind: "REGISTRATION" },
+    ]);
+    await request(app)
+      .patch("/api/physiotherapists/" + profile.id + "/verification")
+      .set("Authorization", auth(admin.token))
+      .send({ verificationStatus: "VERIFIED" })
+      .expect(400);
     const result = await review(admin.token, "VERIFIED").expect(200);
     expect(result.body.physiotherapist.user.accountStatus).toBe("ACTIVE");
-    await request(app).patch("/api/physiotherapists/" + profile.id + "/verification")
+    await request(app)
+      .patch("/api/physiotherapists/" + profile.id + "/verification")
       .set("Authorization", auth(admin.token))
-      .send({ verificationStatus: "REJECTED", reviewedAt: profile.updatedAt.toISOString() }).expect(409);
+      .send({
+        verificationStatus: "REJECTED",
+        reviewedAt: profile.updatedAt.toISOString(),
+      })
+      .expect(409);
     const approved = await login().expect(200);
-    const myProfile = () => request(app).get("/api/physiotherapists/me")
-      .set("Authorization", auth(approved.body.accessToken));
+    const myProfile = () =>
+      request(app)
+        .get("/api/physiotherapists/me")
+        .set("Authorization", auth(approved.body.accessToken));
     await myProfile().expect(200);
     await review(admin.token, "REJECTED").expect(200);
     await myProfile().expect(403);
     await login().expect(403);
-    await request(app).post("/api/auth/refresh")
-      .send({ refreshToken: approved.body.refreshToken }).expect(401);
-    await db.user.update({ where: { id: user.id }, data: { accountStatus: "SUSPENDED" } });
+    await request(app)
+      .post("/api/auth/refresh")
+      .send({ refreshToken: approved.body.refreshToken })
+      .expect(401);
+    await db.user.update({
+      where: { id: user.id },
+      data: { accountStatus: "SUSPENDED" },
+    });
     await review(admin.token, "VERIFIED").expect(409);
-    expect(await db.physiotherapist.findUniqueOrThrow({ where: { id: profile.id } }))
-      .toMatchObject({ verificationStatus: "REJECTED" });
+    expect(
+      await db.physiotherapist.findUniqueOrThrow({ where: { id: profile.id } }),
+    ).toMatchObject({ verificationStatus: "REJECTED" });
+  });
+  it("lets an existing pending clinician attach a missing certificate once without a login session", async () => {
+    const credentials = {
+      email: run + "old@example.test",
+      password: randomUUID(),
+    };
+    const user = await db.user.create({
+      data: {
+        email: credentials.email,
+        name: "Pending",
+        passwordHash: await (
+          await import("bcryptjs")
+        ).default.hash(credentials.password, 4),
+        role: "PHYSIOTHERAPIST",
+        accountStatus: "PENDING_VERIFICATION",
+        physiotherapist: {
+          create: {
+            displayName: "Pending",
+            licenseNumber: run + "old",
+            institution: "Test",
+            qualification: "BPT",
+          },
+        },
+      },
+      include: { physiotherapist: true },
+    });
+    users.push(user.id);
+    const admin = await person("PLATFORM_ADMIN", "oldReview");
+    const id = user.physiotherapist!.id;
+    const review = () =>
+      request(app)
+        .patch("/api/physiotherapists/" + id + "/verification")
+        .set("Authorization", auth(admin.token))
+        .send({ verificationStatus: "VERIFIED", documentsChecked: true });
+    await review().expect(400);
+    const upload = (password: string) =>
+      request(app)
+        .post("/api/auth/pending-documents")
+        .send({
+          ...credentials,
+          password,
+          documents: { registration: { mime: "image/jpeg", data: "/9j/4AAQ" } },
+        });
+    await upload("wrong").expect(401);
+    const result = await upload(credentials.password).expect(201);
+    expect(result.body).not.toHaveProperty("accessToken");
+    await upload(credentials.password).expect(409);
+    await request(app).post("/api/auth/login").send(credentials).expect(403);
   });
   it("only allows active platform admins to see aggregate totals and applications", async () => {
     const admin = await person("PLATFORM_ADMIN", "owner");
-    const overview = (token: string) => request(app).get("/api/admin/overview").set("Authorization", auth(token));
+    const overview = (token: string) =>
+      request(app).get("/api/admin/overview").set("Authorization", auth(token));
     await request(app).get("/api/admin/overview").expect(401);
     await overview(patient).expect(403);
     await overview(therapist).expect(403);
     const result = await overview(admin.token).expect(200);
-    expect(Object.keys(result.body).sort()).toEqual(["bookings", "calls", "patients", "pending", "rejected", "services", "verified"]);
+    expect(Object.keys(result.body).sort()).toEqual([
+      "bookings",
+      "calls",
+      "patients",
+      "pending",
+      "rejected",
+      "services",
+      "verified",
+    ]);
     expect(result.body.verified).toBeGreaterThanOrEqual(2);
-    await db.user.update({ where: { id: admin.id }, data: { accountStatus: "SUSPENDED" } });
+    await db.user.update({
+      where: { id: admin.id },
+      data: { accountStatus: "SUSPENDED" },
+    });
     await overview(admin.token).expect(403);
-    await request(app).get("/api/physiotherapists").set("Authorization", auth(admin.token)).expect(403);
+    await request(app)
+      .get("/api/physiotherapists")
+      .set("Authorization", auth(admin.token))
+      .expect(403);
   });
   it("does not approve an incomplete registration", async () => {
     const admin = await person("PLATFORM_ADMIN", "incompleteReviewer");
     const applicant = await person("PHYSIOTHERAPIST", "incomplete");
     const profile = await db.physiotherapist.create({
-      data: { displayName: "Incomplete", userId: applicant.id, verificationStatus: "PENDING" },
+      data: {
+        displayName: "Incomplete",
+        userId: applicant.id,
+        verificationStatus: "PENDING",
+      },
     });
-    await request(app).patch("/api/physiotherapists/" + profile.id + "/verification")
-      .set("Authorization", auth(admin.token)).send({ verificationStatus: "VERIFIED" }).expect(400);
+    await request(app)
+      .patch("/api/physiotherapists/" + profile.id + "/verification")
+      .set("Authorization", auth(admin.token))
+      .send({ verificationStatus: "VERIFIED" })
+      .expect(400);
   });
   it("keeps schedule information read-only and denies non-admins", async () => {
     const admin = await person("PLATFORM_ADMIN", "scheduleViewer");
-    for (const route of ["bookings", "slots", "providers", "calls", "treatments"]) {
+    for (const route of [
+      "bookings",
+      "slots",
+      "providers",
+      "calls",
+      "treatments",
+    ]) {
       const path = "/api/admin/" + route;
       await request(app).get(path).expect(401);
-      await request(app).get(path).set("Authorization", auth(patient)).expect(403);
-      await request(app).get(path).set("Authorization", auth(therapist)).expect(403);
-      await request(app).post(path).set("Authorization", auth(admin.token)).expect(404);
+      await request(app)
+        .get(path)
+        .set("Authorization", auth(patient))
+        .expect(403);
+      await request(app)
+        .get(path)
+        .set("Authorization", auth(therapist))
+        .expect(403);
+      await request(app)
+        .post(path)
+        .set("Authorization", auth(admin.token))
+        .expect(404);
     }
-    await request(app).get("/api/admin/bookings?patientId=" + patientId)
-      .set("Authorization", auth(admin.token)).expect(400);
-    await request(app).get("/api/admin/slots").query({ provider, date: "2026-02-30" })
-      .set("Authorization", auth(admin.token)).expect(400);
-    const list = await request(app).get("/api/admin/providers?name=one").set("Authorization", auth(admin.token)).expect(200);
-    expect(list.body.items).toContainEqual({ id: provider, displayName: "one" });
-    const catalog = await request(app).get("/api/admin/treatments").set("Authorization", auth(admin.token)).expect(200);
-    expect(catalog.body.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: serviceId, _count: { physiotherapists: 2 } }),
-    ]));
-    const call = await db.introCall.create({ data: { patientId, serviceId,
-      physiotherapistId: provider, preferredAt: new Date(start), phone: "9999900012" } });
+    await request(app)
+      .get("/api/admin/bookings?patientId=" + patientId)
+      .set("Authorization", auth(admin.token))
+      .expect(400);
+    await request(app)
+      .get("/api/admin/slots")
+      .query({ provider, date: "2026-02-30" })
+      .set("Authorization", auth(admin.token))
+      .expect(400);
+    const list = await request(app)
+      .get("/api/admin/providers?name=one")
+      .set("Authorization", auth(admin.token))
+      .expect(200);
+    expect(list.body.items).toContainEqual({
+      id: provider,
+      displayName: "one",
+    });
+    const catalog = await request(app)
+      .get("/api/admin/treatments")
+      .set("Authorization", auth(admin.token))
+      .expect(200);
+    expect(catalog.body.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: serviceId,
+          _count: { physiotherapists: 2 },
+        }),
+      ]),
+    );
+    const call = await db.introCall.create({
+      data: {
+        patientId,
+        serviceId,
+        physiotherapistId: provider,
+        preferredAt: new Date(start),
+        phone: "9999900012",
+      },
+    });
     try {
-      const result = await request(app).get("/api/admin/calls").set("Authorization", auth(admin.token)).expect(200);
-      const row = result.body.items.find((item: { id: string }) => item.id === call.id);
+      const result = await request(app)
+        .get("/api/admin/calls")
+        .set("Authorization", auth(admin.token))
+        .expect(200);
+      const row = result.body.items.find(
+        (item: { id: string }) => item.id === call.id,
+      );
       expect(row).toBeDefined();
       expect(row).not.toHaveProperty("patient");
       expect(row).not.toHaveProperty("phone");
@@ -303,34 +511,73 @@ describe("Patient home visit flow", () => {
   });
   it("calculates Indian working hours, partial leave and booked time without leaking patient data", async () => {
     const admin = await person("PLATFORM_ADMIN", "slotViewer");
-    const get = (path: string, who = provider) => request(app).get("/api/admin/" + path)
-      .query({ provider: who, date: day }).set("Authorization", auth(admin.token)).expect(200);
+    const get = (path: string, who = provider) =>
+      request(app)
+        .get("/api/admin/" + path)
+        .query({ provider: who, date: day })
+        .set("Authorization", auth(admin.token))
+        .expect(200);
     const leave = await get("slots", otherProvider);
     expect(leave.body.home).toEqual([]);
     expect(leave.body.blocks).toEqual([{ startTime: null, endTime: null }]);
-    const booking = await db.booking.create({ data: {
-      patientId, serviceId, physiotherapistId: provider, visitType: "HOME_VISIT",
-      patientAddressId: addressId, scheduledStart: new Date(day+"T10:00:00+05:30"),
-      scheduledEnd: new Date(day+"T10:45:00+05:30"), durationMinutes: 45, status: "ACCEPTED",
-      patientNotes: "private note", bookingNotes: "private booking note",
-      statusHistory: { create: { toStatus: "ACCEPTED", note: "private history" } },
-    } });
-    const pause = await db.availabilityException.create({ data: { physiotherapistId: provider,
-      type: "BLOCKED", date: new Date(date), startTime: "11:15", endTime: "11:30", reason: "private reason" } });
+    const booking = await db.booking.create({
+      data: {
+        patientId,
+        serviceId,
+        physiotherapistId: provider,
+        visitType: "HOME_VISIT",
+        patientAddressId: addressId,
+        scheduledStart: new Date(day + "T10:00:00+05:30"),
+        scheduledEnd: new Date(day + "T10:45:00+05:30"),
+        durationMinutes: 45,
+        status: "ACCEPTED",
+        patientNotes: "private note",
+        bookingNotes: "private booking note",
+        statusHistory: {
+          create: { toStatus: "ACCEPTED", note: "private history" },
+        },
+      },
+    });
+    const pause = await db.availabilityException.create({
+      data: {
+        physiotherapistId: provider,
+        type: "BLOCKED",
+        date: new Date(date),
+        startTime: "11:15",
+        endTime: "11:30",
+        reason: "private reason",
+      },
+    });
     try {
       const visits = await get("bookings");
       expect(visits.headers["cache-control"]).toContain("no-store");
       expect(visits.body.items).toHaveLength(1);
-      expect(visits.body.items[0]).toMatchObject({ id: booking.id, status: "ACCEPTED" });
+      expect(visits.body.items[0]).toMatchObject({
+        id: booking.id,
+        status: "ACCEPTED",
+      });
       const hours = await get("slots");
       expect(hours.body.home).toEqual(["09:00", "09:15"]);
       expect(hours.body.clinic).toEqual([]);
       expect(hours.body.reserved).toHaveLength(1);
       const json = JSON.stringify([visits.body, hours.body]);
-      for (const value of ["private", patientId, addressId, "patientNotes", "patientAddress", "sessionNotes", "bookingNotes", "latitude", "phone"]) {
+      for (const value of [
+        "private",
+        patientId,
+        addressId,
+        "patientNotes",
+        "patientAddress",
+        "sessionNotes",
+        "bookingNotes",
+        "latitude",
+        "phone",
+      ]) {
         expect(json).not.toContain(value);
       }
-      await db.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED" } });
+      await db.booking.update({
+        where: { id: booking.id },
+        data: { status: "CANCELLED" },
+      });
       expect((await get("slots")).body.home).toContain("10:00");
     } finally {
       await db.availabilityException.delete({ where: { id: pause.id } });
@@ -672,17 +919,30 @@ describe("Patient home visit flow", () => {
   it("rejects a non-launch address despite a shared PIN, without leaking coverage to another patient", async () => {
     const outside = await db.patientAddress.create({
       data: {
-        patientId, label: "Other", addressLine1: "Sample flat",
-        locality: "Lanka", city: "Varanasi", state: "Uttar Pradesh", postalCode: "221005",
+        patientId,
+        label: "Other",
+        addressLine1: "Sample flat",
+        locality: "Lanka",
+        city: "Varanasi",
+        state: "Uttar Pradesh",
+        postalCode: "221005",
       },
     });
     await search(other, start, outside.id).expect(403);
     const discovery = await search(patient, start, outside.id).expect(400);
     expect(discovery.body.error.code).toBe("AREA_COMING_SOON");
     expect(discovery.body.error.message).toContain("Coming soon");
-    const direct = await book(patient, randomUUID(), "09:00", provider, outside.id).expect(400);
+    const direct = await book(
+      patient,
+      randomUUID(),
+      "09:00",
+      provider,
+      outside.id,
+    ).expect(400);
     expect(direct.body.error.code).toBe("AREA_COMING_SOON");
-    expect(await db.booking.count({ where: { patientAddressId: outside.id } })).toBe(0);
+    expect(
+      await db.booking.count({ where: { patientAddressId: outside.id } }),
+    ).toBe(0);
   });
   it("rechecks coverage when an owner corrects the locality, without relying on the street or PIN", async () => {
     const path = "/api/patients/" + patientId + "/addresses";
@@ -690,8 +950,12 @@ describe("Patient home visit flow", () => {
       .post(path)
       .set("Authorization", auth(patient))
       .send({
-        label: "Test address", addressLine1: "Example street, Nagwa",
-        locality: "Sundarpur", city: "Varanasi", state: "Uttar Pradesh", postalCode: "221005",
+        label: "Test address",
+        addressLine1: "Example street, Nagwa",
+        locality: "Sundarpur",
+        city: "Varanasi",
+        state: "Uttar Pradesh",
+        postalCode: "221005",
       })
       .expect(201);
     const address = result.body.address;
@@ -702,10 +966,15 @@ describe("Patient home visit flow", () => {
       .send({ locality: "Nagwa" })
       .expect(200);
     expect(corrected.body.address).toMatchObject({
-      id: address.id, postalCode: "221005", locality: "Nagwa", homeVisitSupported: true,
+      id: address.id,
+      postalCode: "221005",
+      locality: "Nagwa",
+      homeVisitSupported: true,
     });
     const matches = await search(patient, start, address.id).expect(200);
-    expect(matches.body.providers).toContainEqual(expect.objectContaining({ id: provider }));
+    expect(matches.body.providers).toContainEqual(
+      expect.objectContaining({ id: provider }),
+    );
   });
   it("uses each provider’s full window and returns only public profile fields", async () => {
     const result = await search(patient);
@@ -852,6 +1121,123 @@ describe("Free intro calls and referrals", () => {
       await submit(patient, { ...payload(), ...invalid }).expect(400);
     }
   });
+  it("restricts receptionists to their clinic's calls and prevents an overlapping confirmation", async () => {
+    const clinic = await db.clinic.create({
+      data: { name: "Desk clinic", slug: run + "desk" },
+    });
+    const { id: staff } = await person("RECEPTIONIST", "reception");
+    const admin = await person("PLATFORM_ADMIN", "deskAdmin");
+    const staffUser = await db.user.update({
+      where: { id: staff },
+      data: { clinicId: clinic.id, callDeskOnly: true },
+    });
+    const token = generateAccessToken({
+      sub: staff,
+      email: staffUser.email,
+      role: "RECEPTIONIST",
+      clinicId: clinic.id,
+    });
+    const providerUser = (
+      await db.physiotherapist.findUniqueOrThrow({ where: { id: provider } })
+    ).userId;
+    const get = (key: string) =>
+      request(app).get("/api/reception/calls").set("Authorization", auth(key));
+    const post = (id: string, data: object) =>
+      request(app)
+        .patch("/api/reception/calls/" + id)
+        .set("Authorization", auth(token))
+        .send({ status: "CONFIRMED", expectedAt: start, ...data });
+    const call = await db.introCall.create({
+      data: { ...payload(), preferredAt: new Date(start), patientId },
+    });
+    const visit = await db.booking.create({
+      data: {
+        patientId,
+        serviceId,
+        physiotherapistId: provider,
+        visitType: "HOME_VISIT",
+        patientAddressId: addressId,
+        scheduledStart: new Date(start),
+        scheduledEnd: new Date(+new Date(start) + 45 * 60000),
+        durationMinutes: 45,
+        status: "ACCEPTED",
+      },
+    });
+    try {
+      await get(patient).expect(403);
+      await get(therapist).expect(403);
+      expect((await get(token).expect(200)).body.calls).toEqual([]);
+      await post(call.id, {}).expect(404);
+      await db.user.update({
+        where: { id: providerUser },
+        data: { clinicId: clinic.id },
+      });
+      await db.physiotherapist.update({
+        where: { id: provider },
+        data: { clinicId: clinic.id },
+      });
+      for (const key of [admin.token, token]) {
+        const response = await get(key).expect(200);
+        expect(response.body.calls[0]).toMatchObject({
+          id: call.id,
+          conflict: true,
+          phone: "9000000000",
+          patient: { firstName: "A", lastName: "Test" },
+        });
+        expect(response.body.calls[0].patient).not.toHaveProperty("id");
+      }
+      await request(app)
+        .get("/api/physiotherapists/" + provider + "/documents")
+        .set("Authorization", auth(token))
+        .expect(403);
+      await request(app)
+        .get("/api/patients/" + patientId)
+        .set("Authorization", auth(token))
+        .expect(403);
+      await request(app)
+        .patch("/api/bookings/" + visit.id + "/accept")
+        .set("Authorization", auth(token))
+        .send({})
+        .expect(403);
+      await post(call.id, {}).expect(409);
+      const preferredAt = new Date(
+        +new Date(start) + 86400000 + 3600000,
+      ).toISOString();
+      await post(call.id, { preferredAt }).expect(400);
+      await post(call.id, { preferredAt, patientAgreed: true }).expect(200);
+      await post(call.id, { preferredAt, patientAgreed: true }).expect(409);
+      expect((await mine(patient)).body.calls[0]).toMatchObject({
+        preferredAt,
+        status: "CONFIRMED",
+      });
+      expect(
+        (await db.booking.findUniqueOrThrow({ where: { id: visit.id } }))
+          .status,
+      ).toBe("ACCEPTED");
+      expect(
+        (await search(patient, preferredAt)).body.providers.some(
+          (p: { id: string }) => p.id === provider,
+        ),
+      ).toBe(false);
+      await db.user.update({
+        where: { id: staff },
+        data: { accountStatus: "INACTIVE" },
+      });
+      await get(token).expect(403);
+    } finally {
+      await db.introCall.delete({ where: { id: call.id } });
+      await db.booking.delete({ where: { id: visit.id } });
+      await db.user.update({
+        where: { id: providerUser },
+        data: { clinicId: null },
+      });
+      await db.physiotherapist.update({
+        where: { id: provider },
+        data: { clinicId: null },
+      });
+      await db.clinic.delete({ where: { id: clinic.id } });
+    }
+  });
   it("prevents duplicates and shares requests only with the booking patient and assigned therapist", async () => {
     const responses = await Promise.all([
       submit(patient, payload()),
@@ -880,14 +1266,28 @@ describe("Free intro calls and referrals", () => {
 
 describe("Varanasi home visit zones", () => {
   const region = { city: "Varanasi", state: "Uttar Pradesh" };
-  it.each(["Nagwa", "Bhulanpur", "DLW", "Chitaipur", "Maduwadih", "Mahmorganj",
-    "Manduadih", "Mahmoorganj", "D.L.W.", "  nagwa "])("accepts %s", (locality) => {
+  it.each([
+    "Nagwa",
+    "Bhulanpur",
+    "DLW",
+    "Chitaipur",
+    "Maduwadih",
+    "Mahmorganj",
+    "Manduadih",
+    "Mahmoorganj",
+    "D.L.W.",
+    "  nagwa ",
+  ])("accepts %s", (locality) => {
     expect(homeVisitZone({ ...region, locality })).not.toBeNull();
   });
   it("does not allow a partial name, a missing locality or a different city or state", () => {
     expect(homeVisitZone({ ...region, locality: "Near Nagwa" })).toBeNull();
     expect(homeVisitZone({ ...region, locality: null })).toBeNull();
-    expect(homeVisitZone({ ...region, city: "Lucknow", locality: "Nagwa" })).toBeNull();
-    expect(homeVisitZone({ ...region, state: "Bihar", locality: "Nagwa" })).toBeNull();
+    expect(
+      homeVisitZone({ ...region, city: "Lucknow", locality: "Nagwa" }),
+    ).toBeNull();
+    expect(
+      homeVisitZone({ ...region, state: "Bihar", locality: "Nagwa" }),
+    ).toBeNull();
   });
 });

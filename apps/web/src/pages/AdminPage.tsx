@@ -6,18 +6,25 @@ import { dashboardFor } from "@/auth/roles";
 import { Loading } from "@/components/ProtectedRoute";
 import { ApiError } from "@/api/client";
 import { Brand } from "@/admin/Brand";
+import { Reception } from "@/admin/Reception";
 import { ReviewDesk } from "@/admin/ReviewDesk";
 import "@/visits/vedapi.css";
 import "@/auth/signin.css";
 import "@/admin/admin.css";
 
-export default function AdminPage() {
+export default function AdminPage({
+  reception = false,
+}: {
+  reception?: boolean;
+}) {
   const { user, loading, login, logout, error } = useAuth();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   useEffect(() => {
-    document.title = "Vedapi | Administration";
-  }, []);
+    document.title = reception
+      ? "Vedapi | Receptionist"
+      : "Vedapi | Administration";
+  }, [reception]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -50,6 +57,14 @@ export default function AdminPage() {
     }
   }
   if (loading) return <Loading label="Restoring session…" />;
+  if (
+    reception &&
+    user &&
+    ["RECEPTIONIST", "PLATFORM_ADMIN"].includes(user.role)
+  )
+    return (
+      <Reception key={user.id} user={user} logout={switchAccount} busy={busy} />
+    );
   if (user?.role === "PLATFORM_ADMIN")
     return (
       <ReviewDesk
@@ -64,15 +79,26 @@ export default function AdminPage() {
       <section className="vd-photo">
         <Brand />
         <div className="vd-line">
-          <h2>
-            Physiotherapist
-            <br />
-            applications
-          </h2>
-          <p>
-            Review qualifications and registration details before approving
-            access.
-          </p>
+          {reception ? (
+            <>
+              <h2>Intro calls</h2>
+              <p>
+                Check the callback queue and agree on a time with each patient.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2>
+                Physiotherapist
+                <br />
+                applications
+              </h2>
+              <p>
+                Review qualifications and registration details before approving
+                access.
+              </p>
+            </>
+          )}
         </div>
       </section>
       <section className="vd-right">
@@ -84,12 +110,12 @@ export default function AdminPage() {
           {user ? "Back to my dashboard" : "Patient or physiotherapist sign in"}
         </Link>
         <div className="vd-box">
-          <h1>Admin sign in</h1>
+          <h1>{reception ? "Receptionist" : "Admin"} sign in</h1>
           {user ? (
             <>
               <p>
-                You’re signed in as {user.email}. This account does not have
-                admin access.
+                You’re signed in as {user.email}. This account does not have{" "}
+                {reception ? "receptionist" : "admin"} access.
               </p>
               <button
                 className="primary"
@@ -102,7 +128,11 @@ export default function AdminPage() {
             </>
           ) : (
             <>
-              <p>Use your Vedapi administrator account.</p>
+              <p>
+                Use your Vedapi{" "}
+                {reception ? "receptionist or administrator" : "administrator"}{" "}
+                account.
+              </p>
               <form onSubmit={submit}>
                 <fieldset disabled={busy}>
                   <label>
