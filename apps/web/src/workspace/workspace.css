@@ -924,6 +924,9 @@
 .ws-profile dl div:not(:first-child) dd {
   text-transform: capitalize;
 }
+.ws-profile dl div .ws-provider-id {
+  text-transform: none;
+}
 .ws-hours .ws-panel-head {
   padding: 0 0 1.5rem;
   flex-wrap: wrap;

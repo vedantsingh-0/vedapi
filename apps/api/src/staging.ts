@@ -55,7 +55,7 @@ export function stagingWeb(app: Express) {
     throw new Error("Build the web app before starting staging");
   app.use(express.static(root, { index: false, redirect: false }));
   app.get(
-    ["/", "/login", "/patient", "/patient/dashboard", "/visits", "/dashboard"],
+    ["/", "/login", "/patient", "/patient/dashboard", "/visits", "/dashboard", "/admin"],
     (_, res) => {
       res.sendFile(root + "index.html");
     },

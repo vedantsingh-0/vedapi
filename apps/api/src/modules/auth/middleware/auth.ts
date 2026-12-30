@@ -31,6 +31,22 @@ export async function authenticate(
     return;
   }
 
+  // A revoked administrator cannot continue using a previously issued token.
+  if (payload.role === "PLATFORM_ADMIN" || payload.role === "CLINIC_ADMIN") {
+    try {
+      const admin = await prisma.user.findFirst({
+        where: { id: payload.sub, role: payload.role, accountStatus: "ACTIVE", clinicId: payload.clinicId },
+        select: { id: true },
+      });
+      if (!admin) {
+        next(ApiError.forbidden("ADMIN_ACCESS_REVOKED", "Administrator access is no longer active."));
+        return;
+      }
+    } catch (error) {
+      next(error);
+      return;
+    }
+  }
   // Existing tokens must not outlive a clinician's approval or clinic assignment.
   if (payload.role === "PHYSIOTHERAPIST") {
     try {

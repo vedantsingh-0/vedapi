@@ -112,7 +112,7 @@ describe("Patient dashboard", () => {
   it("uses authenticated account roles for destinations and defaults safely for other roles", () => {
     expect(dashboardFor("PATIENT")).toBe("/visits");
     expect(dashboardFor("PHYSIOTHERAPIST")).toBe("/dashboard");
-    expect(dashboardFor("PLATFORM_ADMIN")).toBe("/");
+    expect(dashboardFor("PLATFORM_ADMIN")).toBe("/admin");
     expect(signInRole(null, "/dashboard")).toBe("PHYSIOTHERAPIST");
     expect(signInRole("patient", "/dashboard")).toBe("PATIENT");
   });

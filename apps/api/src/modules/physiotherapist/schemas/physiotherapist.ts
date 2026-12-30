@@ -31,6 +31,7 @@ export const adminReviewVerificationSchema = z.object({
   body: z.object({
     verificationStatus: z.enum(["VERIFIED", "REJECTED"]),
     verificationNotes: z.string().max(2000).optional().nullable(),
+    reviewedAt: z.string().datetime().optional(),
   }),
   params: z.object({
     id: z.string().cuid(),
@@ -39,7 +40,7 @@ export const adminReviewVerificationSchema = z.object({
 
 export const listPhysiotherapistsQuerySchema = z.object({
   query: z.object({
-    name: z.string().optional(),
+    name: z.string().max(100).optional(),
     clinicId: z.string().cuid().optional(),
     verificationStatus: z.enum(["PENDING", "VERIFIED", "REJECTED"]).optional(),
     isActive: z.coerce.boolean().optional(),

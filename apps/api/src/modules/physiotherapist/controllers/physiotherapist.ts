@@ -1,4 +1,4 @@
-import { listPhysiotherapistsQuerySchema } from "../schemas/physiotherapist.js";
+import { adminReviewVerificationSchema, listPhysiotherapistsQuerySchema } from "../schemas/physiotherapist.js";
 import type { Request, Response, NextFunction } from "express";
 import {
   getMyPhysiotherapistProfile,
@@ -66,7 +66,7 @@ export async function getPhysiotherapistController(req: Request, res: Response, 
 export async function adminReviewVerificationController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const profile = await adminReviewVerification(req.params.id, req.body, reqUser);
+    const profile = await adminReviewVerification(req.params.id, adminReviewVerificationSchema.shape.body.parse(req.body), reqUser);
     res.json({ physiotherapist: profile });
   } catch (error) {
     next(error);

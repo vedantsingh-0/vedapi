@@ -1,0 +1,248 @@
+.ad-desk {
+  background: var(--bg);
+  min-height: 100dvh;
+  overflow-wrap: anywhere;
+}
+.ad-width {
+  width: min(92%, 1100px);
+  margin: auto;
+}
+.ad-desk header {
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 1rem 0;
+}
+.ad-row,
+.ad-row button,
+.ad-actions,
+.ad-actions button,
+.admin-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.ad-row {
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.ad-desk header .ad-row span:not(.brand, .brand-mark) {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.ad-desk h1,
+.ad-desk h2,
+.ad-desk h3 {
+  font: 780 1.4rem/1.35 var(--heading);
+  letter-spacing: -0.035em;
+}
+.ad-desk h1 {
+  font-size: clamp(1.7rem, 3vw, 2.2rem);
+}
+.ad-main {
+  padding: 2.5rem 0 4rem;
+}
+.ad-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.9rem;
+  margin: 1.3rem 0 2.3rem;
+}
+.ad-metrics > div,
+.ad-sheet,
+.ad-list,
+.ad-empty {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 1rem;
+  min-width: 0;
+}
+.ad-metrics > div {
+  padding: 1rem 1.25rem;
+}
+.ad-desk dt,
+.ad-desk p,
+.ad-desk small {
+  color: var(--muted);
+  font-size: 0.94rem;
+}
+.ad-metrics dd {
+  font: 760 1.8rem var(--heading);
+  margin-top: 0.28rem;
+}
+.ad-controls {
+  margin: 1rem 0;
+}
+.ad-tabs {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.ad-tabs button,
+.ad-controls form,
+.ad-reject {
+  border: 1px solid #c7d7ce;
+  background: white;
+  border-radius: 0.7rem;
+  padding: 0.55rem 0.85rem;
+}
+.ad-tabs button[aria-pressed="true"],
+.ad-list button[aria-pressed="true"] {
+  background: #dbf3e8;
+  color: #08533d;
+  border-color: #8bc4af;
+}
+.ad-controls form {
+  display: flex;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.ad-controls input {
+  font-size: 0.95rem;
+  min-width: 0;
+}
+.ad-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 1.1rem;
+}
+.ad-list {
+  padding: 0.5rem;
+}
+.ad-list > button {
+  padding: 0.9rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  border-radius: 0.65rem;
+}
+.ad-list svg {
+  flex: none;
+}
+.ad-list > button:hover {
+  background: #eef7f2;
+}
+.ad-list small {
+  display: block;
+  font-weight: 400;
+}
+.ad-pages {
+  padding: 0.8rem;
+}
+.ad-sheet,
+.ad-empty {
+  padding: clamp(1.1rem, 3vw, 1.9rem);
+}
+.ad-sheet h3 {
+  font-size: 1.12rem;
+}
+.ad-sheet p {
+  margin-top: 0.3rem;
+}
+.ad-status {
+  border-radius: 2rem;
+  padding: 0.2rem 0.7rem;
+  font-weight: 620;
+  font-size: 0.82rem;
+  background: #fff3db;
+  color: #714708;
+}
+.ad-status.VERIFIED,
+.ad-desk .ad-notice {
+  background: #e1f5ea;
+  color: #075940;
+}
+.ad-status.REJECTED,
+.ad-sheet .ad-reject,
+.vedapi .admin-error {
+  color: #922c24;
+}
+.ad-sheet dl {
+  margin: 1.1rem 0;
+  border-block: 1px solid var(--line);
+  padding: 1.1rem 0;
+  display: grid;
+  gap: 0.8rem;
+}
+.ad-sheet dd {
+  font-weight: 600;
+  white-space: pre-line;
+}
+.admin-link {
+  display: inline-flex;
+  color: var(--green);
+  margin-left: 0.5rem;
+  font-size: 0.9rem;
+}
+.ad-check {
+  display: flex;
+  gap: 0.8rem;
+  align-items: baseline;
+}
+.ad-check input {
+  accent-color: var(--green);
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+.ad-note {
+  margin-top: 1rem;
+  display: grid;
+  gap: 0.4rem;
+  font-weight: 600;
+  font-size: 0.94rem;
+}
+.ad-note textarea {
+  border: 1px solid #b4c8bc;
+  padding: 0.7rem;
+  font-weight: 400;
+  border-radius: 0.6rem;
+  resize: vertical;
+}
+.ad-actions {
+  margin-top: 1.1rem;
+  flex-wrap: wrap;
+}
+.ad-actions button {
+  min-height: 2.9rem;
+  padding: 0.65rem 1.2rem;
+}
+.ad-notice,
+.vedapi .admin-error {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.65rem;
+}
+.vedapi .admin-error {
+  background: #fff1ee;
+}
+@media (max-width: 720px) {
+  .ad-metrics {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .ad-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ad-list {
+    max-height: 15rem;
+    overflow: auto;
+  }
+  .ad-main {
+    padding-top: 1.35rem;
+  }
+  .ad-controls form,
+  .ad-controls input {
+    width: 100%;
+  }
+  .ad-tabs button {
+    font-size: 0.9rem;
+    padding: 0.55rem 0.62rem;
+  }
+  .ad-desk header .ad-row {
+    gap: 0.6rem;
+  }
+}

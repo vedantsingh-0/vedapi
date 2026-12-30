@@ -199,6 +199,7 @@ describe("Patient home visit flow", () => {
       professional: { qualification: "BPT", institution: "Test institution", licenseNumber: run },
     };
     const register = (body: object) => request(app).post("/api/auth/register").send(body);
+    await register({ ...applicant, role: "PLATFORM_ADMIN", professional: undefined }).expect(400);
     await register({ ...applicant, professional: undefined }).expect(400);
     await register({ ...applicant, verificationStatus: "VERIFIED" }).expect(400);
     await register({ ...applicant, clinicId: provider }).expect(400);
@@ -219,7 +220,20 @@ describe("Patient home visit flow", () => {
     await review(patient, "VERIFIED").expect(403);
     await review(therapist, "VERIFIED").expect(403);
     const admin = await person("PLATFORM_ADMIN", "reviewer");
-    await review(admin.token, "VERIFIED").expect(200);
+    const queue = await request(app).get("/api/physiotherapists")
+      .query({ verificationStatus: "PENDING", name: "Test applicant" })
+      .set("Authorization", auth(admin.token)).expect(200);
+    expect(queue.body.physiotherapists).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: profile.id, licenseNumber: run, _count: {
+        services: 0, serviceAreas: 0, availabilitySlots: 0,
+      } }),
+    ]));
+    expect(JSON.stringify(queue.body)).not.toContain("passwordHash");
+    const result = await review(admin.token, "VERIFIED").expect(200);
+    expect(result.body.physiotherapist.user.accountStatus).toBe("ACTIVE");
+    await request(app).patch("/api/physiotherapists/" + profile.id + "/verification")
+      .set("Authorization", auth(admin.token))
+      .send({ verificationStatus: "REJECTED", reviewedAt: profile.updatedAt.toISOString() }).expect(409);
     const approved = await login().expect(200);
     const myProfile = () => request(app).get("/api/physiotherapists/me")
       .set("Authorization", auth(approved.body.accessToken));
@@ -228,7 +242,33 @@ describe("Patient home visit flow", () => {
     await myProfile().expect(403);
     await login().expect(403);
     await request(app).post("/api/auth/refresh")
-      .send({ refreshToken: approved.body.refreshToken }).expect(403);
+      .send({ refreshToken: approved.body.refreshToken }).expect(401);
+    await db.user.update({ where: { id: user.id }, data: { accountStatus: "SUSPENDED" } });
+    await review(admin.token, "VERIFIED").expect(409);
+    expect(await db.physiotherapist.findUniqueOrThrow({ where: { id: profile.id } }))
+      .toMatchObject({ verificationStatus: "REJECTED" });
+  });
+  it("only allows active platform admins to see aggregate totals and applications", async () => {
+    const admin = await person("PLATFORM_ADMIN", "owner");
+    const overview = (token: string) => request(app).get("/api/admin/overview").set("Authorization", auth(token));
+    await request(app).get("/api/admin/overview").expect(401);
+    await overview(patient).expect(403);
+    await overview(therapist).expect(403);
+    const result = await overview(admin.token).expect(200);
+    expect(Object.keys(result.body).sort()).toEqual(["bookings", "calls", "patients", "pending", "rejected", "services", "verified"]);
+    expect(result.body.verified).toBeGreaterThanOrEqual(2);
+    await db.user.update({ where: { id: admin.id }, data: { accountStatus: "SUSPENDED" } });
+    await overview(admin.token).expect(403);
+    await request(app).get("/api/physiotherapists").set("Authorization", auth(admin.token)).expect(403);
+  });
+  it("does not approve an incomplete registration", async () => {
+    const admin = await person("PLATFORM_ADMIN", "incompleteReviewer");
+    const applicant = await person("PHYSIOTHERAPIST", "incomplete");
+    const profile = await db.physiotherapist.create({
+      data: { displayName: "Incomplete", userId: applicant.id, verificationStatus: "PENDING" },
+    });
+    await request(app).patch("/api/physiotherapists/" + profile.id + "/verification")
+      .set("Authorization", auth(admin.token)).send({ verificationStatus: "VERIFIED" }).expect(400);
   });
   it("restores a patient session once and rejects old and logged-out refresh tokens", async () => {
     const signup = await request(app)

@@ -1,0 +1,24 @@
+export type Status = "PENDING" | "VERIFIED" | "REJECTED";
+export type Applicant = {
+  id: string;
+  displayName: string;
+  user: {
+    name: string;
+    email: string;
+    phone: string | null;
+    accountStatus: string;
+  };
+  qualification: string | null;
+  institution: string | null;
+  licenseNumber: string | null;
+  verificationStatus: Status;
+  verificationNotes: string | null;
+  updatedAt: string;
+  isActive: boolean;
+  _count: { services: number; serviceAreas: number; availabilitySlots: number };
+};
+export const statusName = {
+  PENDING: "Pending",
+  VERIFIED: "Approved",
+  REJECTED: "Rejected",
+};

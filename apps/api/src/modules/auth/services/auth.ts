@@ -28,7 +28,7 @@ export interface UserWithProfile {
   clinicId: string | null;
   accountStatus: string;
   patient?: { id: string } | null;
-  physiotherapist?: { id: string; verificationStatus: string } | null;
+  physiotherapist?: { id: string; verificationStatus: string; licenseNumber?: string | null } | null;
 }
 
 async function findUserByEmail(email: string) {
@@ -36,7 +36,7 @@ async function findUserByEmail(email: string) {
     where: { email },
     include: {
       patient: { select: { id: true } },
-      physiotherapist: { select: { id: true, verificationStatus: true, isActive: true } },
+      physiotherapist: { select: { id: true, verificationStatus: true, isActive: true, licenseNumber: true } },
     },
   });
 }
@@ -203,7 +203,7 @@ export async function login(
     throw ApiError.forbidden("ACCOUNT_SUSPENDED", "Account has been suspended");
   }
 
-  if (user.accountStatus === "INACTIVE") {
+  if (user.accountStatus === "INACTIVE" || (user.role === "PLATFORM_ADMIN" && user.accountStatus !== "ACTIVE")) {
     throw ApiError.forbidden("ACCOUNT_INACTIVE", "Account is inactive");
   }
 
@@ -299,7 +299,7 @@ export async function refresh(
     where: { id: validation.userId },
     include: {
       patient: { select: { id: true } },
-      physiotherapist: { select: { id: true, verificationStatus: true, isActive: true } },
+      physiotherapist: { select: { id: true, verificationStatus: true, isActive: true, licenseNumber: true } },
     },
   });
 
@@ -307,7 +307,8 @@ export async function refresh(
     throw ApiError.unauthorized("USER_NOT_FOUND", "User no longer exists");
   }
 
-  if (user.accountStatus === "SUSPENDED" || user.accountStatus === "INACTIVE") {
+  if (user.accountStatus === "SUSPENDED" || user.accountStatus === "INACTIVE" ||
+    (user.role === "PLATFORM_ADMIN" && user.accountStatus !== "ACTIVE")) {
     throw ApiError.forbidden("ACCOUNT_DISABLED", "Account is disabled");
   }
 
@@ -346,7 +347,7 @@ export async function getCurrentUser(
     where: { id: userId },
     include: {
       patient: { select: { id: true } },
-      physiotherapist: { select: { id: true, verificationStatus: true } },
+      physiotherapist: { select: { id: true, verificationStatus: true, licenseNumber: true } },
     },
   });
 

@@ -1,10 +1,5 @@
 import { AuthContext, type AuthState } from "./useAuth";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
   clearTokens,
@@ -23,7 +18,11 @@ export interface AuthUser {
   clinicId: string | null;
   accountStatus: string;
   patient?: { id: string } | null;
-  physiotherapist?: { id: string; verificationStatus: string } | null;
+  physiotherapist?: {
+    id: string;
+    verificationStatus: string;
+    licenseNumber?: string | null;
+  } | null;
 }
 
 interface LoginResponse {

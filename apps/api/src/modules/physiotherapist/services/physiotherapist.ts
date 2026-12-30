@@ -312,39 +312,44 @@ export async function adminReviewVerification(
 
   ensureAdminCanReview(reqUser, profile);
 
-  const updated = await prisma.physiotherapist.update({
-    where: { id: physioId },
-    data: {
-      verificationStatus: input.verificationStatus,
-      verificationNotes: input.verificationNotes,
-      verifiedAt: input.verificationStatus === "VERIFIED" ? new Date() : null,
-    },
-    include: {
-      user: {
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          phone: true,
-          role: true,
-          accountStatus: true,
-        },
-      },
-    },
-  });
-
-  // Update user account status based on verification result
-  if (input.verificationStatus === "VERIFIED") {
-    await prisma.user.update({
-      where: { id: profile.userId },
-      data: { accountStatus: "ACTIVE" },
-    });
-  } else if (input.verificationStatus === "REJECTED") {
-    await prisma.user.update({
-      where: { id: profile.userId },
-      data: { accountStatus: "PENDING_VERIFICATION" },
-    });
+  const approve = input.verificationStatus === "VERIFIED";
+  if (approve && [profile.qualification, profile.institution, profile.licenseNumber].some((v) => !v?.trim())) {
+    throw ApiError.badRequest("MISSING_CREDENTIALS", "Qualification, institution and registration number are required.");
   }
+  if (input.reviewedAt && input.reviewedAt !== profile.updatedAt.toISOString()) {
+    throw ApiError.conflict("PROFILE_CHANGED", "The application changed. Refresh and review it again.");
+  }
+  const updated = await prisma.$transaction(async (tx) => {
+    const change = await tx.physiotherapist.updateMany({
+      where: { id: physioId, updatedAt: profile.updatedAt, clinicId: profile.clinicId, isActive: true },
+      data: {
+        verificationStatus: input.verificationStatus,
+        verificationNotes: input.verificationNotes?.trim() || null,
+        verifiedAt: approve ? new Date() : null,
+      },
+    });
+    if (!change.count) {
+      throw ApiError.conflict("PROFILE_CHANGED", "The application has changed or is inactive. Refresh before continuing.");
+    }
+    const account = await tx.user.updateMany({
+      where: { id: profile.userId, role: "PHYSIOTHERAPIST", accountStatus: { in: ["ACTIVE", "PENDING_VERIFICATION"] } },
+      data: { accountStatus: approve ? "ACTIVE" : "PENDING_VERIFICATION" },
+    });
+    if (!account.count) {
+      throw ApiError.conflict("ACCOUNT_DISABLED", "The clinician account is disabled. Review cannot reactivate it.");
+    }
+    if (!approve) {
+      await tx.refreshToken.updateMany({
+        where: { userId: profile.userId, revokedAt: null }, data: { revokedAt: new Date() },
+      });
+    }
+    return tx.physiotherapist.findUniqueOrThrow({
+      where: { id: physioId },
+      include: {
+        user: { select: { id: true, name: true, email: true, phone: true, role: true, accountStatus: true } },
+      },
+    });
+  });
 
   return {
     ...updated,
@@ -383,6 +388,7 @@ export async function listPhysiotherapists(
   // PLATFORM_ADMIN: no clinic filter unless explicitly requested
   // CLINIC_ADMIN: only see physiotherapists in their clinic
   if (role === "CLINIC_ADMIN") {
+    if (!userClinicId) throw ApiError.forbidden("FORBIDDEN", "No clinic is assigned to this administrator.");
     if (query.clinicId) {
       if (query.clinicId !== userClinicId) {
         throw ApiError.forbidden("FORBIDDEN", "Cannot list physiotherapists from another clinic");
@@ -415,6 +421,13 @@ export async function listPhysiotherapists(
     prisma.physiotherapist.findMany({
       where,
       include: {
+        _count: {
+          select: {
+            services: { where: { isActive: true, service: { isActive: true } } },
+            serviceAreas: { where: { isActive: true } },
+            availabilitySlots: { where: { isActive: true } },
+          },
+        },
         user: {
           select: {
             id: true,
@@ -426,7 +439,7 @@ export async function listPhysiotherapists(
           },
         },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       skip,
       take: limit,
     }),

@@ -5,6 +5,7 @@ import { prisma } from "./db.js";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
+import adminRoutes from "./modules/admin/routes.js";
 import authRoutes from "./modules/auth/routes/auth.js";
 import patientRoutes from "./modules/patient/routes/patient.js";
 import physiotherapistRoutes from "./modules/physiotherapist/routes/physiotherapist.js";
@@ -54,6 +55,7 @@ if (staging) app.use(stagingAccess(process.env.VEDAPI_STAGING_PASSWORD ?? ""));
 app.use(express.json());
 
 app.use("/api/auth", authRoutes);
+app.use("/api/admin", adminRoutes);
 app.use("/api/patients", patientRoutes);
 app.use("/api/physiotherapists", physiotherapistRoutes);
 app.use("/api/specialties", specialtyRoutes);

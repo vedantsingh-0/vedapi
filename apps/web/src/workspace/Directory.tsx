@@ -1,3 +1,4 @@
+import { vedapiId } from "@/auth/roles";
 import { useState } from "react";
 import {
   ChevronRight,
@@ -45,6 +46,20 @@ export function Profile({
           </dt>
           <dd>{user.email}</dd>
         </div>
+        {!demo && status === "VERIFIED" && user.physiotherapist && (
+          <>
+            <div>
+              <dt>Professional registration</dt>
+              <dd>{user.physiotherapist.licenseNumber || "Not on file"}</dd>
+            </div>
+            <div>
+              <dt>Vedapi ID</dt>
+              <dd className="ws-provider-id">
+                {vedapiId(user.physiotherapist.id)}
+              </dd>
+            </div>
+          </>
+        )}
         <div>
           <dt>
             <ShieldCheck />
