@@ -494,6 +494,11 @@ export function PatientPortal({
                     demo={demo}
                     gateway={gateway}
                     patientId={patientId}
+                    lockedAddressIds={(visits ?? []).flatMap((visit) =>
+                      !closed(visit) && visit.booking.patientAddress
+                        ? [visit.booking.patientAddress.id]
+                        : [],
+                    )}
                     previous={previous}
                     onBooked={(id) => {
                       go("appointments");

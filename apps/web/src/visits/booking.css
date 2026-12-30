@@ -67,6 +67,23 @@
   width: 1.15rem;
   height: 1.15rem;
 }
+.vb-address-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+.vb-address-actions .text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.75rem;
+}
+.vb-locality-hint {
+  font-size: 0.91rem;
+  line-height: 1.5;
+  color: #476057;
+}
 .vb-days {
   display: flex;
   gap: 0.5rem;

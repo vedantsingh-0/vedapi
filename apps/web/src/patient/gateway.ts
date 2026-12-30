@@ -20,7 +20,7 @@ export interface PatientGateway {
     patientId: string,
     addressId: string,
     data: AddressInput,
-  ) => Promise<void>;
+  ) => Promise<ScheduleAddress>;
   deleteAddress: (patientId: string, addressId: string) => Promise<void>;
 }
 
@@ -71,7 +71,11 @@ export const patientAPI: PatientGateway = {
     await api.post(addressPath(pid, id) + "/default", {});
   },
   async updateAddress(pid, id, data) {
-    await api.patch(addressPath(pid, id), data);
+    const { address } = await api.patch<{ address: ScheduleAddress }>(
+      addressPath(pid, id),
+      data,
+    );
+    return address;
   },
   async deleteAddress(pid, id) {
     await api.del(addressPath(pid, id));

@@ -8,7 +8,7 @@ import { dashboardFor, signInRole } from "@/auth/roles";
 import { callTime, halfHours, visitPrice, clinicPrice } from "@/intro/api";
 import { distance, formatDistance } from "@/tracking/api";
 import { minutesFor, clinicText } from "@/visits/api";
-import { CoverageNotice } from "@/visits/BookingForm";
+import { AddressForm, CoverageNotice } from "@/visits/BookingForm";
 import { SignIn } from "@/auth/SignIn";
 import { clearTokens, refreshAccessToken, setTokens } from "@/api/client";
 
@@ -182,8 +182,29 @@ describe("Clinic booking and home tracking", () => {
 });
 
 it("offers a clinic alternative only when the home address is outside the launch area", () => {
-  const message = renderToStaticMarkup(<CoverageNotice outsideCoverage />);
+  const message = renderToStaticMarkup(<CoverageNotice outsideCoverage locality="Sundarpur" />);
   expect(message).toContain("Coming soon");
+  expect(message).toContain("Sundarpur");
   expect(message).toContain("book a clinic visit");
   expect(renderToStaticMarkup(<CoverageNotice outsideCoverage={false} />)).toBe("");
+});
+
+it("keeps the saved locality separate from the street and suggests Nagwa when editing", () => {
+  const form = renderToStaticMarkup(
+    <AddressForm
+      initial={{
+        id: "home", label: "Home", addressLine1: "Sample street, Nagwa",
+        locality: "Sundarpur", city: "Varanasi", state: "Uttar Pradesh",
+        postalCode: "221005", addressLine2: null,
+      }}
+      onAdd={vi.fn()}
+      onClose={vi.fn()}
+      busy={false}
+    />,
+  );
+  expect(form).toContain("Edit address");
+  expect(form).toMatch(/name="area"[^>]*value="Sundarpur"/);
+  expect(form).toMatch(/name="pin"[^>]*value="221005"/);
+  expect(form).toContain('<option value="Nagwa"');
+  expect(form).toContain("A street name or PIN alone");
 });

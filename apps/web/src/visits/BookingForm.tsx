@@ -22,12 +22,22 @@ import {
   Clock3,
   MapPin,
   Plus,
+  Pencil,
   Search,
   Hospital,
   House,
   LocateFixed,
 } from "lucide-react";
 import "./booking.css";
+const pilotLocalities = [
+  "Nagwa",
+  "Bhulanpur",
+  "DLW",
+  "Chitaipur",
+  "Manduadih",
+  "Mahmoorganj",
+];
+
 export function AddressForm({
   demo = false,
   initial,
@@ -143,11 +153,19 @@ export function AddressForm({
           <input
             name="area"
             defaultValue={initial?.locality ?? ""}
-            autoComplete="address-line2"
+            autoComplete="address-level3"
+            list="vedapi-localities"
+            aria-describedby="locality-hint"
+            placeholder="e.g. Nagwa"
             maxLength={100}
             required
             pattern=".*\S.*"
           />
+          <datalist id="vedapi-localities">
+            {pilotLocalities.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
         </label>
         <label>
           PIN code
@@ -162,6 +180,10 @@ export function AddressForm({
           />
         </label>
       </div>
+      <p id="locality-hint" className="vb-locality-hint">
+        For Varanasi home visits, enter the neighbourhood in Locality:{" "}
+        {pilotLocalities.join(", ")}. A street name or PIN alone won’t work.
+      </p>
       <div className="pair">
         <label>
           City
@@ -239,11 +261,24 @@ export function AddressForm({
     </form>
   );
 }
-export function CoverageNotice({ outsideCoverage }: { outsideCoverage: boolean }) {
+export function CoverageNotice({
+  outsideCoverage,
+  locality,
+}: {
+  outsideCoverage: boolean;
+  locality?: string | null;
+}) {
   return outsideCoverage ? (
     <p className="v-error" role="status">
-      <strong>Coming soon.</strong> Home visits are not yet available at this address.
-      Choose another address or book a clinic visit.
+      <strong>Coming soon.</strong> Home visits are not yet available at this
+      address.
+      {locality && (
+        <>
+          {" "}
+          Locality: <strong>{locality}</strong>.
+        </>
+      )}{" "}
+      Check the locality, choose another address or book a clinic visit.
     </p>
   ) : null;
 }
@@ -254,15 +289,23 @@ export default function BookingForm({
   onBooked,
   gateway,
   previous,
+  lockedAddressIds = [],
 }: {
   patientId: string;
   gateway: PatientGateway;
+  lockedAddressIds?: string[];
   demo?: boolean;
   previous?: { serviceId: string; addressId?: string; clinic?: boolean };
   onBooked: (id: string) => void;
 }) {
-  const { services, addresses, findProviders, saveAddress, requestVisit } =
-    gateway;
+  const {
+    services,
+    addresses,
+    findProviders,
+    saveAddress,
+    updateAddress,
+    requestVisit,
+  } = gateway;
   const [list, setList] = useState<Service[]>([]);
   const [saved, setSaved] = useState<ScheduleAddress[]>([]);
   const [f, setF] = useState<Selection>({
@@ -274,7 +317,10 @@ export default function BookingForm({
   });
   const clinic = !!f.clinic;
   const durationMinutes = minutesFor(f);
-  const [adding, setAdding] = useState(false);
+  const [addressForm, setAddressForm] = useState<
+    "add" | ScheduleAddress | null
+  >(null);
+  const editing = addressForm === "add" ? null : addressForm;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -288,8 +334,9 @@ export default function BookingForm({
     results && !results.providers.length
       ? (gateway.availableTimes?.(f) ?? [])
       : [];
+  const selectedAddress = saved.find((a) => a.id === f.patientAddressId);
   const outsideCoverage =
-    !clinic && saved.find((a) => a.id === f.patientAddressId)?.homeVisitSupported === false;
+    !clinic && selectedAddress?.homeVisitSupported === false;
   const resultSection = useRef<HTMLElement>(null);
   useEffect(() => {
     if (results) resultSection.current?.focus();
@@ -334,10 +381,16 @@ export default function BookingForm({
     setBusy(true);
     setError("");
     try {
-      const { address } = await saveAddress(patientId, data);
-      setSaved((s) => [...s, address]);
+      const address = editing
+        ? await updateAddress(patientId, editing.id, data)
+        : (await saveAddress(patientId, data)).address;
+      setSaved((s) =>
+        editing
+          ? s.map((a) => (a.id === address.id ? address : a))
+          : [...s, address],
+      );
       change({ patientAddressId: address.id });
-      setAdding(false);
+      setAddressForm(null);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -404,7 +457,7 @@ export default function BookingForm({
 
   return (
     <>
-      {!adding && !chosen && (
+      {!addressForm && !chosen && (
         <div className="vb-options" role="group" aria-label="Visit type">
           {([false, true] as const).map((v) => (
             <button
@@ -433,14 +486,15 @@ export default function BookingForm({
           {error}
         </p>
       )}
-      {adding ? (
+      {addressForm ? (
         <AddressForm
+          initial={editing ?? undefined}
           demo={demo}
           busy={busy}
           onAdd={add}
           onClose={() => {
             setError("");
-            setAdding(false);
+            setAddressForm(null);
           }}
         />
       ) : chosen ? (
@@ -498,12 +552,6 @@ export default function BookingForm({
             }}
           >
             <h2>{clinic ? "Clinic appointment" : "Visit details"}</h2>
-            {!list.length && (
-              <p>
-                No {clinic ? "clinic" : "home"} treatments are listed yet.
-                Choose another visit type.
-              </p>
-            )}
             <fieldset className="v-form" disabled={busy}>
               {!clinic && saved.length > 0 && (
                 <label>
@@ -523,30 +571,55 @@ export default function BookingForm({
                   </select>
                 </label>
               )}
-              <CoverageNotice outsideCoverage={outsideCoverage} />
+              <CoverageNotice
+                outsideCoverage={outsideCoverage}
+                locality={selectedAddress?.locality}
+              />
               {!clinic && (
-                <button
-                  className="text-link add"
-                  type="button"
-                  onClick={() => {
-                    setAdding(true);
-                    setError("");
-                    setResults(null);
-                  }}
-                >
-                  <Plus size={16} />{" "}
-                  {saved.length
-                    ? "Add another address"
-                    : "Add your home address"}
-                </button>
+                <div className="vb-address-actions">
+                  {selectedAddress &&
+                    !lockedAddressIds.includes(selectedAddress.id) && (
+                      <button
+                        className="text-link add"
+                        type="button"
+                        onClick={() => {
+                          setAddressForm(selectedAddress);
+                          setError("");
+                          setResults(null);
+                        }}
+                      >
+                        <Pencil size={16} /> Edit address
+                      </button>
+                    )}
+                  <button
+                    className="text-link add"
+                    type="button"
+                    onClick={() => {
+                      setAddressForm("add");
+                      setError("");
+                      setResults(null);
+                    }}
+                  >
+                    <Plus size={16} />{" "}
+                    {saved.length
+                      ? "Add another address"
+                      : "Add your home address"}
+                  </button>
+                </div>
               )}
               <label>
                 Treatment
                 <select
                   required
+                  disabled={!list.length}
                   value={f.serviceId}
                   onChange={(e) => change({ serviceId: e.target.value })}
                 >
+                  {!list.length && (
+                    <option value="">
+                      No {clinic ? "clinic" : "home"} treatments listed yet
+                    </option>
+                  )}
                   {list.map((s) => (
                     <option value={s.id} key={s.id}>
                       {s.name.replace(/ \(Clinic\)$/, "")}
@@ -596,7 +669,10 @@ export default function BookingForm({
               </p>
               <button
                 disabled={
-                  !f.serviceId || (!clinic && !f.patientAddressId) || outsideCoverage || busy
+                  !f.serviceId ||
+                  (!clinic && !f.patientAddressId) ||
+                  outsideCoverage ||
+                  busy
                 }
                 className="primary"
               >

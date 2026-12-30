@@ -539,6 +539,29 @@ describe("Patient home visit flow", () => {
     expect(direct.body.error.code).toBe("AREA_COMING_SOON");
     expect(await db.booking.count({ where: { patientAddressId: outside.id } })).toBe(0);
   });
+  it("rechecks coverage when an owner corrects the locality, without relying on the street or PIN", async () => {
+    const path = "/api/patients/" + patientId + "/addresses";
+    const result = await request(app)
+      .post(path)
+      .set("Authorization", auth(patient))
+      .send({
+        label: "Test address", addressLine1: "Example street, Nagwa",
+        locality: "Sundarpur", city: "Varanasi", state: "Uttar Pradesh", postalCode: "221005",
+      })
+      .expect(201);
+    const address = result.body.address;
+    expect(address.homeVisitSupported).toBe(false);
+    const corrected = await request(app)
+      .patch(path + "/" + address.id)
+      .set("Authorization", auth(patient))
+      .send({ locality: "Nagwa" })
+      .expect(200);
+    expect(corrected.body.address).toMatchObject({
+      id: address.id, postalCode: "221005", locality: "Nagwa", homeVisitSupported: true,
+    });
+    const matches = await search(patient, start, address.id).expect(200);
+    expect(matches.body.providers).toContainEqual(expect.objectContaining({ id: provider }));
+  });
   it("uses each provider’s full window and returns only public profile fields", async () => {
     const result = await search(patient);
     expect(result.status).toBe(200);
