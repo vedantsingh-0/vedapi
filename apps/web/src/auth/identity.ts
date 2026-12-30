@@ -1,5 +1,5 @@
 export function identity(contact: string, code?: string) {
   return contact.includes("@")
     ? { email: contact, emailCode: code }
-    : { phone: contact, phoneCode: code };
+    : { phone: contact, firebaseIdToken: code };
 }

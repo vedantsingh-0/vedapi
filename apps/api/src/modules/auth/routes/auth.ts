@@ -1,8 +1,9 @@
 import { addMissingDocuments } from "../../physiotherapist/documents.js";
+import { allowTestNumber } from "../services/firebase.js";
 import { sendCode } from "../services/verification.js";
 import { signupOptions } from "../services/delivery.js";
 import { emailAddress, mobile } from "../schemas/contact.js";
-import { limitAttempts } from "../middleware/limits.js";
+import { limitAttempts, limitSignup } from "../middleware/limits.js";
 import { z } from "zod";
 import { Router } from "express";
 import {
@@ -31,29 +32,28 @@ router.use((_req, res, next) => {
 router.get("/signup-options", (_req, res) => {
   res.json(signupOptions());
 });
-for (const channel of ["email", "phone"] as const) {
-  router.post("/" + channel + "-code", (req, res, next) => {
-    const schema =
-      channel === "phone"
-        ? z.object({ phone: mobile })
-        : z.object({ email: emailAddress });
-    const body = schema.strict().parse(req.body);
-    const target = "phone" in body ? body.phone : body.email;
-    void sendCode(channel, target)
-      .then(() =>
-        res
-          .status(202)
-          .json({
-            message:
-              "Check your " +
-              (channel === "phone" ? "SMS" : "email") +
-              " for the signup code.",
-          }),
-      )
-      .catch(next);
-  });
-}
-router.post("/register", validate(registerSchema), registerController);
+router.post("/email-code", (req, res, next) => {
+  const { email } = z.object({ email: emailAddress }).strict().parse(req.body);
+  void sendCode(email)
+    .then(() =>
+      res
+        .status(202)
+        .json({ message: "Check your email for the signup code." }),
+    )
+    .catch(next);
+});
+// This preflight does not send messages. The same check runs again at registration.
+router.post("/phone-test", limitSignup, (req, res) => {
+  const { phone } = z.object({ phone: mobile }).strict().parse(req.body);
+  allowTestNumber(phone);
+  res.json({ eligible: true });
+});
+router.post(
+  "/register",
+  validate(registerSchema),
+  limitSignup,
+  registerController,
+);
 router.post("/pending-documents", limitAttempts, (req, res, next) => {
   void addMissingDocuments(req.body)
     .then(() =>

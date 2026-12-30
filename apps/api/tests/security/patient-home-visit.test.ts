@@ -15,13 +15,11 @@ process.env.VEDAPI_EMAIL_OTP_SECRET = randomUUID();
 const localCodes = new Map<string, string>();
 process.env.VEDAPI_EMAIL_FROM = "fixture@example.test";
 process.env.RESEND_API_KEY = "fixture-only";
-vi.spyOn(delivery, "deliver").mockImplementation(
-  async (_channel, target, code) => {
-    localCodes.set(target, code);
-  },
-);
+vi.spyOn(delivery, "deliver").mockImplementation(async (target, code) => {
+  localCodes.set(target, code);
+});
 async function codeFor(email: string) {
-  if (!localCodes.has(email)) await sendCode("email", email);
+  if (!localCodes.has(email)) await sendCode(email);
   return localCodes.get(email)!;
 }
 const db = new PrismaClient();

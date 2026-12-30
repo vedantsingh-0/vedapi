@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
 
-import { deliver, requireDelivery, type Channel } from "./delivery.js";
+import { deliver, requireDelivery } from "./delivery.js";
 const minute = 60000;
 const invalid = () =>
   ApiError.badRequest(
@@ -11,39 +11,35 @@ const invalid = () =>
     "Enter the latest six-digit code, or request a new one.",
   );
 
-function hash(channel: Channel, value: string) {
-  const secret =
-    channel === "phone"
-      ? process.env.VEDAPI_SMS_OTP_SECRET
-      : process.env.VEDAPI_EMAIL_OTP_SECRET;
-  return createHmac("sha256", secret!)
-    .update(channel + ":" + value)
+function hash(value: string) {
+  return createHmac("sha256", process.env.VEDAPI_EMAIL_OTP_SECRET!)
+    .update("email:" + value)
     .digest("hex");
 }
-function address(channel: Channel, target: string) {
-  return hash(channel, "address:" + target);
+function address(target: string) {
+  return hash("address:" + target);
 }
-function codeDigest(channel: Channel, target: string, code: string) {
-  return hash(channel, "signup:" + target + ":" + code);
+function codeDigest(target: string, code: string) {
+  return hash("signup:" + target + ":" + code);
 }
 const limited = () =>
   ApiError.badRequest(
     "SEND_LIMIT",
     "Please wait before requesting another code.",
   );
-export async function sendCode(channel: Channel, target: string) {
-  requireDelivery(channel);
+export async function sendCode(target: string) {
+  requireDelivery();
   const now = new Date();
-  const addressKey = address(channel, target);
+  const addressKey = address(target);
   const code = randomInt(1000000).toString().padStart(6, "0");
-  const digest = codeDigest(channel, target, code);
+  const digest = codeDigest(target, code);
   const data = {
     digest,
     issuedAt: now,
     expiresAt: new Date(0),
     attempts: 0,
   };
-  // Bound SMS and email volume even when a caller rotates addresses. Serialize the short
+  // Bound email volume even when a caller rotates addresses. Serialize the short
   // quota check, never hold a database connection while calling the delivery provider.
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(709359842)`;
@@ -69,7 +65,7 @@ export async function sendCode(channel: Channel, target: string) {
     });
   });
   try {
-    await deliver(channel, target, code);
+    await deliver(target, code);
     const activated = await prisma.emailChallenge.updateMany({
       where: { addressKey, digest, issuedAt: now },
       data: { expiresAt: new Date(+now + 10 * minute) },
@@ -83,20 +79,16 @@ export async function sendCode(channel: Channel, target: string) {
     );
   }
 }
-export async function checkCode(
-  channel: Channel,
-  target: string,
-  code?: string,
-) {
-  requireDelivery(channel);
+export async function checkCode(target: string, code?: string) {
+  requireDelivery();
   if (!code) throw invalid();
-  const addressKey = address(channel, target);
+  const addressKey = address(target);
   const record = await prisma.emailChallenge.findUnique({
     where: { addressKey },
   });
   if (!record || record.attempts >= 5 || +record.expiresAt <= Date.now())
     throw invalid();
-  const digest = codeDigest(channel, target, code);
+  const digest = codeDigest(target, code);
   if (!timingSafeEqual(Buffer.from(digest), Buffer.from(record.digest))) {
     await prisma.emailChallenge.updateMany({
       where: { addressKey, digest: record.digest, attempts: { lt: 5 } },

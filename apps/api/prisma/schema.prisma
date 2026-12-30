@@ -687,3 +687,10 @@ model EmailChallenge {
   @@index([expiresAt])
   @@map("email_challenges")
 }
+
+model PhoneProof {
+  proofKey  String   @id
+  expiresAt DateTime
+  @@index([expiresAt])
+  @@map("phone_proofs")
+}

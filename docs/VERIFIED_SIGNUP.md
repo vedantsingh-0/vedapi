@@ -10,11 +10,14 @@ channel can be tested. Never use the staging database for real patients.
   or email. No email is required for mobile users. The API normalizes equivalent Indian
   formats to +91 and stores no placeholder email. Email-only users can still sign in with
   their email. Do not infer a login phone from callback numbers or patient records.
-- A six-digit signup code is valid for ten minutes after issuance, one use, five attempts.
-  A replacement invalidates the old code. Limits: one send per minute, five sends per
-  recipient per hour, and 120 total per hour across both channels. The shared DB table
-  stores keyed digests rather than readable codes. Used or failed codes remain inactive
-  for the quota window and are pruned on future sends. No codes are returned in API responses.
+- **Phone signup is test-only.** Firebase Phone Auth verifies the code in the browser.
+  Vedapi's API checks the project, signature, phone provider, exact number, expiry and
+  original sign-in time. The proof is valid for less than ten minutes, consumed in the same
+  database transaction as account creation, and is not a Vedapi login token. No raw token
+  or code is stored in the database. The browser signs out of Firebase after verification.
+- Email still uses a six-digit code for ten minutes, one use and five attempts. A new code
+  invalidates the previous code. The email budget is one send per minute, five per recipient
+  per hour and 120 total per hour. Only keyed digests are stored.
 - A password is required for later sign-in. The portal still checks user role, account
   status and clinician approval. Admins and receptionists continue using the staff page.
   Phone-based applicants can upload a missing certificate using the same credentials.
@@ -23,41 +26,95 @@ channel can be tested. Never use the staging database for real patients.
   controls before public rollout. No automatic email-to-mobile account linking or password
   reset is included. Do not create duplicate accounts to switch login methods.
 
-## Providers and Railway setup
+## Free local test (no Firebase account, no SMS)
 
-Configure variables only in the API service's private environment. Never put credentials
-in a VITE variable, a Git commit, a screenshot, or a chat. Use different random secrets
-of at least 32 characters for each channel and for the session keys. Configure a complete
-channel together. A partially configured channel fails startup. Without a configured
-channel, signup with that method is unavailable, not silently unverified.
-Outside staging, production startup requires both channels.
+From a clean checkout, use Node 24 and the local database setup in [LOCAL_SETUP.md](LOCAL_SETUP.md).
+For a fresh checkout, run `npm ci` and `bash scripts/vedapi-local.sh setup` once. For an existing
+isolated local setup, stop the app and run `bash scripts/vedapi-local.sh update` instead.
+Use two terminals in the repo root:
 
-1. SMS: complete the Indian sender and template registration with your provider. Map the
-   approved content to a MSG91 SMS flow with the single variable named OTP. Example
-   wording to submit, not an approved template: “Your Vedapi signup code is {#var#}.
-   It expires in 10 minutes. Do not share it.” Use the exact approved text and sender.
-   Configure MSG91_AUTH_KEY, MSG91_TEMPLATE_ID (MSG91 flow/template ID, not the DLT ID),
-   MSG91_SENDER_ID, and VEDAPI_SMS_OTP_SECRET. Set a provider spending limit and alert.
-   [MSG91 DLT setup](https://msg91.com/en/help/dlt-registration-in-india/step-by-step-guide-to-implement-dlt-in-sms)
-   · [SMS API](https://docs.msg91.com/sms/send-sms).
-2. Email: use a domain you own. Keep the human support mailbox separate from automated
-   messages. Use a dedicated sender subdomain such as auth.example.org. Add the DNS
-   records Resend provides, verify the domain, disable open and click tracking for codes,
-   and issue a sending-only key. Configure RESEND_API_KEY, VEDAPI_EMAIL_FROM and
-   VEDAPI_EMAIL_OTP_SECRET. [Resend domains](https://resend.com/docs/dashboard/domains/introduction).
-3. Back up the staging DB and verify restore on an isolated instance. Confirm the target
-   and applied Prisma migrations. Apply only the new 20261230200000_verified_contacts
-   migration via the trusted migration role, not the running application. The SQL allows
-   null email only for verified mobile patient/physiotherapist accounts. Check existing
-   logins and the schema before deploying. Do not deploy the old client on a database
-   containing mobile-only accounts. Preserve existing users and migration history.
-4. Verify the private gateway, /api/health and /api/auth/signup-options. With consent,
-   test both channels using team-owned destinations only. Confirm delivery and expiration,
-   change contact after sending a code, retry a consumed code, and verify sign-in after a
-   fresh session. Confirm the staff and clinician restrictions and test a complete visit.
-   A successful provider API response alone does not prove delivery to a handset or inbox.
+1. Start the official Auth emulator with a demo project. Keep this terminal open.
+
+   ```sh
+   npx --yes firebase-tools@16.0.1 emulators:start --only auth --project demo-vedapi --config firebase.json
+   ```
+
+2. Start Vedapi in local test mode. Do not put these values into Railway.
+
+   ```sh
+   VEDAPI_FIREBASE_MODE=emulator FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 npm run dev
+   ```
+
+3. Open [patient signup](http://localhost:5173/login?mode=register&role=patient). Enter a
+   sample ten-digit mobile number and a new password. Select **Get test code**, then copy
+   the code from terminal 1 into the form. No SMS is delivered. Use a different fictional
+   number for each test account. The emulator accepts arbitrary sample numbers; do not
+   enter real patient information. Only the local emulator uses unsigned tokens.
+4. Try an incorrect code, change the number, retry, refresh, then sign in with the number
+   and password. Stop both processes with Ctrl+C and run `bash scripts/vedapi-local.sh stop`.
+   For a local physiotherapist application, set a **local-only** random document key
+   (`VEDAPI_DOCUMENT_KEY`, 32 random bytes in base64) and keep it stable for that database.
+   Never use a production key. Do not start the emulator on a public network.
+
+[Firebase Auth emulator](https://firebase.google.com/docs/emulator-suite/connect_auth)
+· [Firebase Phone Auth](https://firebase.google.com/docs/auth/web/phone-auth)
+
+## Private Railway staging with fictional numbers only
+
+The **local emulator must never be used on Railway**. A dedicated Firebase test project
+issues signed tokens for fictional numbers. The service will not start with a partial
+configuration or an emulator host in staging. Keep the current deployment until these
+checks pass. No real SMS, no billing upgrade, no production credentials.
+
+1. At [Firebase Console](https://console.firebase.google.com/), create a dedicated test
+   project on Spark. Register a Web app (no hosting required). In Authentication → Sign-in
+   method enable Phone. Add up to ten genuinely fictional numbers under **Phone numbers for
+   testing**, each with a different random six-digit code. Vedapi only accepts Indian mobile
+   format (+91, ten digits starting with 6–9). Do not guess existing phone numbers. If you
+   cannot establish that a number is fictional, use the local emulator instead.
+2. In Authentication → Settings, authorize only the intended private staging hostname, e.g.
+   `vedapi-staging.up.railway.app`. Keep SMS regions blocked and billing disabled. Restrict
+   the browser key to the staging origin and required Firebase APIs. Firebase web config is
+   visible to the browser; it is not an Admin secret. Keep test numbers and codes private.
+   Test credentials can mint signed tokens: rotate and delete them after testing. Keep the
+   test project separate from any future production project.
+3. On the private staging service set these variables together, using the values from the
+   test project's Web app settings. Never copy a service account key, Admin credential,
+   or test OTP into these variables. The API verifies signed tokens using the project ID.
+
+   | Variable | Value |
+   | --- | --- |
+   | VEDAPI_FIREBASE_MODE | test |
+   | FIREBASE_PROJECT_ID | Web config projectId |
+   | FIREBASE_WEB_API_KEY | Web config apiKey |
+   | FIREBASE_APP_ID | Web config appId |
+   | VEDAPI_FIREBASE_TEST_PHONES | Exact fictional +91 numbers as a comma-separated list, no spaces |
+
+   Omit `FIREBASE_AUTH_EMULATOR_HOST` and old SMS-provider variables. If mobile is not
+   configured, it stays unavailable for signup. Do not copy or paste secrets into chat.
+4. Optional email: verify a sender domain you own with [Resend](https://resend.com/docs/dashboard/domains/introduction),
+   disable tracking for codes, and configure RESEND_API_KEY, VEDAPI_EMAIL_FROM and
+   VEDAPI_EMAIL_OTP_SECRET together. Use a unique random secret of at least 32 characters,
+   separate from the session keys. Existing users can sign in without either signup provider.
+5. Check the database target, backups, restore and migration history. Apply pending
+   migrations with the trusted migration role, including `20261230200000_verified_contacts`
+   and `20261230210000_firebase_phone_proofs`. Confirm the restricted service role can
+   insert and read proofs and delete only expired markers. New tables require RLS and no
+   anonymous access. Do not run an older client on a database with mobile-only accounts.
+6. Verify the gateway, /api/health, /api/auth/signup-options and the real browser flow on
+   HTTPS. Check that the allowlist rejects another number and that an incorrect code, an
+   expired or replayed proof, and a mismatched phone cannot create an account. Check the
+   patient and clinician flows separately. A test OTP does not establish actual SMS delivery.
 
 ## Before a public release
+
+- This branch intentionally refuses to start with the test provider outside staging.
+  Real phone signup requires a separate production project, consent and privacy notices,
+  a billing decision, a production-only mode, and a tested SMS region policy and abuse
+  controls. Confirm local requirements for your business before inviting patients. Verify
+  actual delivery to a consenting handset before launch. Billing alerts are not spend caps.
+  Check [Firebase limits](https://firebase.google.com/docs/auth/limits) and
+  [SMS pricing](https://cloud.google.com/identity-platform/pricing) before enabling billing.
 
 - Verify ownership, first-year and renewal price, DNS control and account recovery for the
   chosen domain before purchase. Set up support mail and verify the separate automated sender.

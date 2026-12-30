@@ -24,21 +24,27 @@ function take(key: string, limit: number, duration: number) {
   return true;
 }
 
-export const limitAttempts: RequestHandler = (req, res, next) => {
-  const contact =
-    mobile.safeParse(req.body?.phone).data ??
-    emailAddress.safeParse(req.body?.email).data;
-  const from = req.socket.remoteAddress ?? "unknown";
-  const key = createHmac("sha256", process.env.JWT_SECRET!)
-    .update("attempt:" + (contact ?? from))
-    .digest("hex");
-  if (take("total", 180, minute) && take(key, 12, 5 * minute)) return next();
-  res.set("Retry-After", "300");
-  next(
-    new ApiError(
-      429,
-      "AUTH_LIMIT",
-      "Too many attempts. Please try again in five minutes.",
-    ),
-  );
-};
+export const limitAttempts = limit("attempt", 12);
+export const limitSignup = limit("signup", 20);
+
+function limit(scope: string, maximum: number): RequestHandler {
+  return (req, res, next) => {
+    const contact =
+      mobile.safeParse(req.body?.phone).data ??
+      emailAddress.safeParse(req.body?.email).data;
+    const from = req.socket.remoteAddress ?? "unknown";
+    const key = createHmac("sha256", process.env.JWT_SECRET!)
+      .update(scope + ":" + (contact ?? from))
+      .digest("hex");
+    if (take("total", 180, minute) && take(key, maximum, 5 * minute))
+      return next();
+    res.set("Retry-After", "300");
+    next(
+      new ApiError(
+        429,
+        "AUTH_LIMIT",
+        "Too many attempts. Please try again in five minutes.",
+      ),
+    );
+  };
+}

@@ -34,13 +34,35 @@ if (
   throw new Error(
     "Both signup verification channels must be configured outside staging.",
   );
+const emulator = channels.firebase?.mode === "emulator";
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
+        ...(channels.firebase?.mode === "test"
+          ? {
+              scriptSrc: [
+                "'self'",
+                "https://www.google.com/recaptcha/",
+                "https://www.gstatic.com/recaptcha/",
+              ],
+              frameSrc: [
+                "https://www.google.com/recaptcha/",
+                "https://recaptcha.google.com/recaptcha/",
+                "https://" + channels.firebase.authDomain,
+              ],
+            }
+          : {}),
         connectSrc: [
+          ...(channels.firebase?.mode === "test"
+            ? [
+                "https://identitytoolkit.googleapis.com",
+                "https://securetoken.googleapis.com",
+                "https://www.google.com/recaptcha/",
+              ]
+            : []),
           "'self'",
           "https://api.bigdatacloud.net/data/reverse-geocode-client",
         ],
@@ -99,7 +121,7 @@ app.use((_req, res) => {
 
 app.use(errorHandler);
 
-app.listen(PORT, () => {
+app.listen({ port: PORT, ...(emulator ? { host: "127.0.0.1" } : {}) }, () => {
   console.log(`API server running on http://localhost:${PORT}`);
 });
 

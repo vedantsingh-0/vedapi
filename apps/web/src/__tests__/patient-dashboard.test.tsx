@@ -111,7 +111,7 @@ describe("Patient dashboard", () => {
       "/login?mode=register&role=physiotherapist",
       false,
     );
-    expect(application).toContain("Send SMS code");
+    expect(application).toContain("Get test code");
     expect(application).toContain("Use email instead");
     expect(application).toContain("Mobile number");
     expect(application).not.toContain('name="email"');

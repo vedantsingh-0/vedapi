@@ -3,6 +3,7 @@ import {
   sealAcademicRoll,
 } from "../../physiotherapist/documents.js";
 import type { User, Prisma } from "@prisma/client";
+import { checkPhone, consumePhone } from "./firebase.js";
 import { checkCode, consumeCode } from "./verification.js";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../../db.js";
@@ -66,8 +67,8 @@ export async function register(
   const role = inputRole as string;
 
   const proof = phone
-    ? await checkCode("phone", phone, input.phoneCode)
-    : await checkCode("email", email!, input.emailCode);
+    ? await checkPhone(phone, input.firebaseIdToken)
+    : await checkCode(email!, input.emailCode);
   const existingUser =
     email &&
     (await prisma.user.findFirst({
@@ -140,7 +141,8 @@ export async function register(
   const profileId = "c" + randomUUID().replace(/-/g, "");
   // Create the account, profile, and referral together or not at all.
   const user = await prisma.$transaction(async (tx) => {
-    await consumeCode(tx, proof);
+    if ("expiresAt" in proof) await consumePhone(tx, proof);
+    else await consumeCode(tx, proof);
     return tx.user.create({
       data: {
         emailVerified: email ? new Date() : null,

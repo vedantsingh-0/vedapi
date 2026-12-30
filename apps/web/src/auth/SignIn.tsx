@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useRef, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -12,6 +12,7 @@ import {
   Stethoscope,
   Gift,
 } from "lucide-react";
+import type { PhoneConfig, startPhone } from "./firebasePhone";
 import { identity } from "./identity";
 import { documents } from "./documentFiles";
 import { DocumentFields } from "./Documents";
@@ -20,6 +21,12 @@ import "@/visits/vedapi.css";
 import "./signin.css";
 import { dashboardFor, signInRole, type PortalRole } from "./roles";
 
+type SignupOptions = {
+  phoneVerification: boolean;
+  emailVerification: boolean;
+  firebase: PhoneConfig | null;
+};
+type PhoneChallenge = Awaited<ReturnType<typeof startPhone>>;
 type Props = {
   login: (
     contact: string,
@@ -66,10 +73,7 @@ export function SignIn({
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [byEmail, setByEmail] = useState(demo);
-  const [options, setOptions] = useState<{
-    phoneVerification: boolean;
-    emailVerification: boolean;
-  } | null>(null);
+  const [options, setOptions] = useState<SignupOptions | null>(null);
   const available = byEmail
     ? options?.emailVerification
     : options?.phoneVerification;
@@ -80,10 +84,7 @@ export function SignIn({
     let current = true;
     setOptions(null);
     api
-      .get<{ phoneVerification: boolean; emailVerification: boolean }>(
-        "/api/auth/signup-options",
-        false,
-      )
+      .get<SignupOptions>("/api/auth/signup-options", false)
       .then((result) => {
         if (current) setOptions(result);
       })
@@ -104,12 +105,21 @@ export function SignIn({
   const [error, setError] = useState(sessionError ?? "");
   const [submitted, setSubmitted] = useState(false);
   const [sentTo, setSentTo] = useState("");
+  const challenge = useRef<PhoneChallenge | null>(null);
+  const captcha = useRef<HTMLDivElement>(null);
+  const generation = useRef({ value: 0 });
   const [code, setCode] = useState("");
   const [resendAt, setResendAt] = useState(0);
   useEffect(() => {
     setSentTo("");
     setCode("");
     setResendAt(0);
+    const attempt = generation.current;
+    return () => {
+      attempt.value++;
+      challenge.current?.dispose();
+      challenge.current = null;
+    };
   }, [contact, byEmail, registering, role, uploading]);
   useEffect(() => {
     if (!resendAt) return;
@@ -120,14 +130,52 @@ export function SignIn({
     return () => clearTimeout(timer);
   }, [resendAt]);
   async function send() {
-    await api.post(
-      "/api/auth/" + channel + "-code",
-      { [channel]: target },
-      false,
-    );
+    const current = generation.current.value;
+    if (byEmail)
+      await api.post("/api/auth/email-code", { email: target }, false);
+    else {
+      if (!options?.firebase || !captcha.current)
+        throw new Error("Mobile signup unavailable");
+      const { startPhone } = await import("./firebasePhone");
+      const next = await startPhone(options.firebase, target, captcha.current);
+      if (current !== generation.current.value) {
+        next.dispose();
+        return;
+      }
+      challenge.current?.dispose();
+      challenge.current = next;
+    }
+    if (generation.current.value !== current) return;
     setSentTo(target);
     setCode("");
     setResendAt(Date.now() + 60000);
+  }
+  function verificationError(e: unknown) {
+    if (e instanceof ApiError) {
+      if (e.code === "INVALID_PHONE_PROOF") {
+        setCode("");
+        setSentTo("");
+        challenge.current?.dispose();
+        challenge.current = null;
+      }
+      return e.message;
+    }
+    if (e && typeof e === "object" && "code" in e) {
+      switch (e.code) {
+        case "auth/invalid-verification-code":
+          return "That code is incorrect. Check it and try again.";
+        case "auth/code-expired":
+        case "auth/session-expired":
+          return "This code expired. Request a new one.";
+        case "auth/too-many-requests":
+        case "auth/quota-exceeded":
+          return "Too many requests. Please try again later.";
+        case "auth/unauthorized-domain":
+        case "auth/operation-not-allowed":
+          return "Phone verification isn’t enabled for this site. Contact Vedapi.";
+      }
+    }
+    return "Could not verify this number. Check your connection or request another code.";
   }
   async function resend() {
     setBusy(true);
@@ -135,11 +183,7 @@ export function SignIn({
     try {
       await send();
     } catch (e) {
-      setError(
-        e instanceof ApiError
-          ? e.message
-          : "Unable to send a new code. Please try again.",
-      );
+      setError(verificationError(e));
     } finally {
       setBusy(false);
     }
@@ -152,7 +196,7 @@ export function SignIn({
           (applying ? "submit application" : "create account")
         : byEmail
           ? "Send email code"
-          : "Send SMS code"
+          : "Get test code"
       : uploading
         ? "Submit for verification"
         : "Sign in";
@@ -250,16 +294,18 @@ export function SignIn({
           );
           return;
         }
+        const attachments = await documents(data, academic);
+        const proof = byEmail ? code : await challenge.current!.confirm(code);
         const result = await api.post<{ user: { accountStatus: string } }>(
           "/api/auth/register",
           {
             role: "PHYSIOTHERAPIST",
-            ...identity(target, code),
+            ...identity(target, proof),
             name: name.trim(),
             password,
             professional: {
               ...professional,
-              documents: await documents(data, academic),
+              documents: attachments,
             },
           },
           false,
@@ -270,6 +316,9 @@ export function SignIn({
           );
           return;
         }
+        challenge.current?.dispose();
+        challenge.current = null;
+        setCode("");
         setPassword("");
         setConfirm("");
         setReveal(false);
@@ -280,14 +329,16 @@ export function SignIn({
           target,
           password,
           referral.trim() || undefined,
-          code || undefined,
+          byEmail ? code : await challenge.current!.confirm(code),
         );
       else await login(target, password, role);
     } catch (err) {
       setError(
-        err instanceof ApiError
-          ? err.message
-          : "Unable to connect to Vedapi. Check your connection and try again.",
+        registering && !byEmail
+          ? verificationError(err)
+          : err instanceof ApiError
+            ? err.message
+            : "Unable to connect to Vedapi. Check your connection and try again.",
       );
     } finally {
       setBusy(false);
@@ -502,6 +553,17 @@ export function SignIn({
                       onChange={(e) => setContact(e.target.value)}
                     />
                   </span>
+                  {registering && !byEmail && options?.firebase && (
+                    <>
+                      <p className="vd-field-help">
+                        {options.firebase.mode === "emulator"
+                          ? "Local test only. Enter a sample Indian number. Get the code from the Firebase terminal."
+                          : "Testing only. Use a Firebase test number and the code provided by your administrator."}{" "}
+                        No SMS will be sent.
+                      </p>
+                      <div ref={captcha} />
+                    </>
+                  )}
                   {registering && options && !available && (
                     <p role="status" className="vd-field-help">
                       {options.phoneVerification || options.emailVerification
@@ -514,7 +576,7 @@ export function SignIn({
                 {registering && sentTo && (
                   <div className="vd-code">
                     <label htmlFor={channel + "Code"}>
-                      {byEmail ? "Email" : "SMS"} verification code
+                      {byEmail ? "Email" : "Test"} verification code
                       <span className="vd-input">
                         <input
                           id={channel + "Code"}
@@ -532,8 +594,11 @@ export function SignIn({
                       </span>
                     </label>
                     <p role="status">
-                      Check {byEmail ? "your email" : "your SMS"} at {sentTo}{" "}
-                      for the code. It expires in 10 minutes.
+                      {byEmail
+                        ? "Check your email at " +
+                          sentTo +
+                          " for the code. It expires in 10 minutes."
+                        : "Enter the test code for " + sentTo + "."}
                     </p>
                     <button
                       type="button"

@@ -11,10 +11,7 @@ export const registerSchema = z.object({
         .string()
         .regex(/^\d{6}$/)
         .optional(),
-      phoneCode: z
-        .string()
-        .regex(/^\d{6}$/)
-        .optional(),
+      firebaseIdToken: z.string().min(1).max(8192).optional(),
       password: z
         .string()
         .min(8)
@@ -60,7 +57,7 @@ export const registerSchema = z.object({
     .refine(hasContact, {
       message: "Choose either a mobile number or an email address.",
     })
-    .refine((body) => (body.phone ? !body.emailCode : !body.phoneCode))
+    .refine((body) => (body.phone ? !body.emailCode : !body.firebaseIdToken))
     .refine(
       (body) =>
         body.role === "PHYSIOTHERAPIST"
