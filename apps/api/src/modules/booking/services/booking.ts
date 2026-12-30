@@ -419,7 +419,9 @@ async function checkIdempotencyKey(
   // Check if expired
   if (record.expiresAt < new Date()) {
     // Clean up expired key
-    await prisma.idempotencyKey.delete({ where: { id: record.id } });
+    await prisma.idempotencyKey.deleteMany({
+      where: { id: record.id, expiresAt: { lt: new Date() } },
+    });
     return null;
   }
 
@@ -438,7 +440,8 @@ async function createIdempotencyKey(
   const expiresAt = new Date();
   expiresAt.setHours(expiresAt.getHours() + IDEMPOTENCY_TTL_HOURS);
 
-  await prisma.idempotencyKey.create({
+  const inserted = await prisma.idempotencyKey.createMany({
+    skipDuplicates: true,
     data: {
       key,
       userId,
@@ -447,6 +450,11 @@ async function createIdempotencyKey(
       expiresAt,
     },
   });
+  if (!inserted.count)
+    throw ApiError.conflict(
+      "IDEMPOTENCY_CONFLICT",
+      "Request already submitted. Check your appointments before retrying.",
+    );
 }
 
 async function completeIdempotencyKey(
@@ -514,9 +522,11 @@ export async function createBooking(
 
       if (existing.status === "failed") {
         // Previous attempt failed, allow retry by deleting the failed record
-        await prisma.idempotencyKey.delete({
+        await prisma.idempotencyKey.deleteMany({
           where: {
-            key_userId: { key: idempotencyKey, userId: reqUser.sub },
+            key: idempotencyKey,
+            userId: reqUser.sub,
+            status: "failed",
           },
         });
         // Continue with new request
@@ -1153,6 +1163,21 @@ export async function rescheduleBooking(
       scheduledStart,
       scheduledEnd,
     );
+    const overlap = await tx.booking.findFirst({
+      where: {
+        id: { not: params.id },
+        physiotherapistId: booking.physiotherapistId,
+        status: { in: occupiedStatuses },
+        scheduledStart: { lt: scheduledEnd },
+        scheduledEnd: { gt: scheduledStart },
+      },
+      select: { id: true },
+    });
+    if (overlap)
+      throw ApiError.conflict(
+        "BOOKING_CONFLICT",
+        "This slot has just been booked.",
+      );
     const current = await tx.booking.findUnique({
       where: { id: params.id },
       select: { status: true },

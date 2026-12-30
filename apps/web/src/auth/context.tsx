@@ -126,10 +126,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email: string,
       password: string,
       referralCode?: string,
+      emailCode?: string,
     ) => {
       const result = await api.post<LoginResponse>(
         "/api/auth/register",
-        { name, email, password, role: "PATIENT", referralCode },
+        { name, email, password, role: "PATIENT", referralCode, emailCode },
         false,
       );
       setTokens(result.accessToken, result.refreshToken);

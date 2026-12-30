@@ -1,4 +1,6 @@
 import { addMissingDocuments } from "../../physiotherapist/documents.js";
+import { emailEnabled, sendCode } from "../services/email.js";
+import { z } from "zod";
 import { Router } from "express";
 import {
   registerController,
@@ -19,6 +21,24 @@ import {
 
 const router = Router();
 
+router.get("/signup-options", (_req, res) => {
+  res
+    .set("Cache-Control", "no-store")
+    .json({ emailVerification: emailEnabled() });
+});
+router.post("/email-code", (req, res, next) => {
+  const { email } = z
+    .object({ email: registerSchema.shape.body.shape.email })
+    .strict()
+    .parse(req.body);
+  void sendCode(email)
+    .then(() =>
+      res
+        .status(202)
+        .json({ message: "Check your email for the signup code." }),
+    )
+    .catch(next);
+});
 router.post("/register", validate(registerSchema), registerController);
 router.post("/pending-documents", (req, res, next) => {
   void addMissingDocuments(req.body)

@@ -16,6 +16,7 @@ export interface AuthState {
     email: string,
     password: string,
     referralCode?: string,
+    emailCode?: string,
   ) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;

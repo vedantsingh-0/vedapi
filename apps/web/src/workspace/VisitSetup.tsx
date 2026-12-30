@@ -33,7 +33,7 @@ export function SetupReminder({
             ? "Home visits are off. Add " +
                 missing.join(" and ") +
                 " to appear in patient searches."
-            : "",
+            : "Home visits are on. Review your treatments, service areas and hours.",
         );
       })
       .catch(() => {
@@ -57,6 +57,7 @@ export function VisitSetup({ hasHours }: { hasHours: boolean }) {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [revision, reload] = useState(0);
   useEffect(() => {
     let current = true;
@@ -74,6 +75,7 @@ export function VisitSetup({ hasHours }: { hasHours: boolean }) {
   }, [revision]);
   async function change(id: string, enabled: boolean, zone: boolean) {
     if (!setup || busy) return;
+    setSaved(false);
     setBusy(true);
     setError("");
     const selected = zone
@@ -93,6 +95,7 @@ export function VisitSetup({ hasHours }: { hasHours: boolean }) {
         });
       else await api.post(treatments, { serviceId: id });
       setSetup(await lookup());
+      setSaved(true);
     } catch (e) {
       setError(message(e));
       setSetup(null);
@@ -125,9 +128,10 @@ export function VisitSetup({ hasHours }: { hasHours: boolean }) {
           <p role="status" className="vs-status">
             {busy
               ? "Saving…"
-              : missing.length
-                ? "Still needed: " + missing.join(", ") + "."
-                : "Home visits enabled during your weekly hours."}
+              : (saved ? "Saved. " : "") +
+                (missing.length
+                  ? "Still needed: " + missing.join(", ") + "."
+                  : "Home visits enabled during your weekly hours.")}
           </p>
           <p className="ws-muted">
             Select the treatments you offer and the areas you visit. Changes
@@ -136,7 +140,13 @@ export function VisitSetup({ hasHours }: { hasHours: boolean }) {
           </p>
           <div className="vs-grid">
             <fieldset disabled={busy}>
-              <legend>Treatments</legend>
+              <legend>Treatments · {offers?.length ?? 0} selected</legend>
+              {!setup.catalog.length && (
+                <p>
+                  No active home treatments. Ask your administrator to check the
+                  catalogue.
+                </p>
+              )}
               {setup.catalog.map((s) => (
                 <label key={s.id}>
                   <input
@@ -149,7 +159,9 @@ export function VisitSetup({ hasHours }: { hasHours: boolean }) {
               ))}
             </fieldset>
             <fieldset disabled={busy}>
-              <legend>Service areas · Varanasi</legend>
+              <legend>
+                Service areas · Varanasi ({coverage?.length ?? 0} active)
+              </legend>
               {pilotLocalities.map((z) => (
                 <label key={z}>
                   <input
@@ -164,7 +176,10 @@ export function VisitSetup({ hasHours }: { hasHours: boolean }) {
                 </label>
               ))}
               {existing?.map((a) => (
-                <p key={a.id}>Existing coverage: {a.name}</p>
+                <p key={a.id}>
+                  Existing coverage: {a.name}. This may also cover localities
+                  not checked above.
+                </p>
               ))}
             </fieldset>
           </div>

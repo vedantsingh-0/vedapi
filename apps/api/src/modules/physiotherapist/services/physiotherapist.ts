@@ -492,6 +492,7 @@ export async function listPhysiotherapists(
 
   const where: Prisma.PhysiotherapistWhereInput = {};
 
+  if (query.applicant) where.id = query.applicant;
   if (query.name) {
     where.OR = [
       { displayName: { contains: query.name, mode: "insensitive" } },

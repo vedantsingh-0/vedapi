@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   PhoneCall,
   RefreshCw,
@@ -19,6 +19,14 @@ export type Callback = {
   status: "REQUESTED" | "CONFIRMED";
   preferredAt: string;
   conflict: boolean;
+  work?: {
+    owner: string | null;
+    mine: boolean;
+    version: number;
+    followUpAt: string | null;
+    outcome: string | null;
+  };
+  assignees?: { id: string; name: string }[];
   phone: string;
   patient: { firstName: string; lastName: string };
   physiotherapist: { displayName: string };
@@ -38,14 +46,43 @@ const times = Array.from(
 
 export function CallRow({
   call,
+  isAdmin = false,
   refresh,
 }: {
   call: Callback;
+  isAdmin?: boolean;
   refresh: (message: string) => void;
 }) {
   const [moving, setMoving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState(false);
+  const work = call.work;
+  const canAct = !work?.owner || work.mine;
+  async function task(action: string, extra: Record<string, string> = {}) {
+    if (busy || !work) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.patch(
+        "/api/reception/calls/" + encodeURIComponent(call.id) + "/work",
+        { action, version: work.version, ...extra },
+      );
+      refresh(
+        action === "RELEASE"
+          ? "Call released."
+          : action === "ASSIGN"
+            ? "Receptionist assigned."
+            : action === "CLAIM"
+              ? "Call assigned to you."
+              : "Follow-up saved. The original call time is unchanged.",
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const past = Date.parse(call.preferredAt) <= Date.now();
   const requested = call.status === "REQUESTED";
   const caller =
@@ -72,6 +109,7 @@ export function CallRow({
       await api.patch("/api/reception/calls/" + encodeURIComponent(call.id), {
         status,
         expectedAt: call.preferredAt,
+        workVersion: work?.version,
         ...(preferredAt ? { preferredAt, patientAgreed: true } : {}),
       });
       refresh(
@@ -129,6 +167,108 @@ export function CallRow({
           <strong>{call.physiotherapist.displayName}</strong>
         </div>
       </div>
+      {work && (
+        <div className="rc-owner">
+          <strong>
+            {work.mine
+              ? "Assigned to you"
+              : work.owner
+                ? "Assigned to " + work.owner
+                : "Unassigned"}
+          </strong>
+          {work.followUpAt && (
+            <p>
+              {work.outcome === "NO_ANSWER"
+                ? "No answer"
+                : "Callback requested"}{" "}
+              · Retry {dateLabel(work.followUpAt)} at {time(work.followUpAt)}{" "}
+              IST
+            </p>
+          )}
+          <div className="ad-actions">
+            {!work.owner && (
+              <button disabled={busy} onClick={() => void task("CLAIM")}>
+                Claim call
+              </button>
+            )}
+            {work.mine && (
+              <button disabled={busy} onClick={() => setRetry(!retry)}>
+                {retry ? "Close follow-up" : "Record follow-up"}
+              </button>
+            )}
+            {work.owner && (work.mine || isAdmin) && (
+              <button disabled={busy} onClick={() => void task("RELEASE")}>
+                Release call
+              </button>
+            )}
+          </div>
+          {isAdmin && call.assignees?.length === 0 && (
+            <p>
+              No eligible clinic receptionist. An admin can handle this call.
+            </p>
+          )}
+          {isAdmin && !!call.assignees?.length && (
+            <form
+              className="ad-filters"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void task("ASSIGN", {
+                  ownerId: String(new FormData(e.currentTarget).get("ownerId")),
+                });
+              }}
+            >
+              <label>
+                Assign to receptionist
+                <select name="ownerId" required defaultValue="">
+                  <option value="">Choose staff</option>
+                  {call.assignees.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button disabled={busy}>Assign</button>
+            </form>
+          )}
+          {retry && work.mine && (
+            <form
+              className="ad-filters"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                const date = new Date(f.get("retry") + "+05:30");
+                if (
+                  !Number.isFinite(+date) ||
+                  +date <= Date.now() ||
+                  +date > Date.now() + 30 * 86400000
+                ) {
+                  setError("Choose a retry time within the next 30 days.");
+                  return;
+                }
+                void task(String(f.get("outcome")), {
+                  followUpAt: date.toISOString(),
+                });
+              }}
+            >
+              <label>
+                Outcome
+                <select name="outcome">
+                  <option value="NO_ANSWER">No answer</option>
+                  <option value="CALL_BACK">
+                    Patient asked for a callback
+                  </option>
+                </select>
+              </label>
+              <label>
+                Retry time (IST)
+                <input type="datetime-local" name="retry" required />
+              </label>
+              <button disabled={busy}>Save follow-up</button>
+            </form>
+          )}
+        </div>
+      )}
       {call.conflict && (
         <p className="rc-warning" role="alert">
           This call overlaps a visit. Agree on a different time with the
@@ -141,7 +281,9 @@ export function CallRow({
           call.
         </p>
       )}
-      {moving ? (
+      {!canAct ? (
+        <p>Only the assigned staff member can update this call.</p>
+      ) : moving ? (
         <form onSubmit={move}>
           <div className="ad-filters">
             <label>
@@ -251,6 +393,8 @@ export function Reception({
   logout: () => Promise<void>;
   busy: boolean;
 }) {
+  const [params, setParams] = useSearchParams();
+  const filter = params.get("filter") || "";
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Queue>();
   const [notice, setNotice] = useState("");
@@ -265,7 +409,11 @@ export function Reception({
     setData(undefined);
     setError("");
     void api
-      .get<Queue>("/api/reception/calls?page=" + page)
+      .get<Queue>(
+        "/api/reception/calls?page=" +
+          page +
+          (filter ? "&filter=" + encodeURIComponent(filter) : ""),
+      )
       .then((result) => {
         if (cancelled) return;
         if (page > 1 && !result.calls.length) {
@@ -280,7 +428,7 @@ export function Reception({
     return () => {
       cancelled = true;
     };
-  }, [page, revision]);
+  }, [page, revision, filter]);
   return (
     <main className="vedapi ad-desk">
       <header>
@@ -288,7 +436,7 @@ export function Reception({
           <Brand />
           <div className="ad-row">
             {user.role === "PLATFORM_ADMIN" && (
-              <Link className="admin-link" to="/admin?view=calls">
+              <Link className="admin-link" to="/admin?view=work">
                 <ArrowLeft size={16} />
                 Administration
               </Link>
@@ -313,6 +461,26 @@ export function Reception({
           <h2>Intro calls{data ? " · " + data.total : ""}</h2>
           <p>30-minute slots · India time</p>
         </div>
+        <nav className="ad-nav" aria-label="Filter callbacks">
+          {[
+            ["", "All open"],
+            ["today", "Due today & overdue"],
+            ["mine", "My calls"],
+            ["unclaimed", "Unassigned"],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              aria-pressed={filter === id}
+              onClick={() => {
+                setPage(1);
+                setNotice("");
+                setParams(id ? { filter: id } : {});
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         {notice && (
           <p role="status" className="ad-notice">
             {notice}
@@ -329,7 +497,12 @@ export function Reception({
         ) : (
           <div className="ad-entries">
             {data.calls.map((c) => (
-              <CallRow key={c.id} call={c} refresh={refresh} />
+              <CallRow
+                key={c.id}
+                isAdmin={user.role === "PLATFORM_ADMIN"}
+                call={c}
+                refresh={refresh}
+              />
             ))}
           </div>
         )}

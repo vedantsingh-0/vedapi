@@ -1,5 +1,5 @@
 import {
-  openings,
+  openingsFor,
   publicProfile,
   profileFields,
 } from "../../availability/services/discovery.js";
@@ -83,27 +83,26 @@ router.get("/", authenticate, authorize("PATIENT"), async (req, res, next) => {
     });
     const providers = [];
     const alternatives = [];
-    for (let i = 0; i < candidates.length; i += 8) {
-      const checked = await Promise.all(
-        candidates.slice(i, i + 8).map(async (p) => {
-          const day = await openings(p.id, start, input.durationMinutes);
-          return {
-            available: day.available,
-            provider: {
-              ...publicProfile(p),
-              clinic: p.clinic,
-              ...(input.includeTimes === "true" && {
-                availableTimes: day.availableTimes,
-              }),
-            },
-          };
-        }),
-      );
-      for (const match of checked) {
-        if (match.available) providers.push(match.provider);
-        else if (match.provider.availableTimes?.length)
-          alternatives.push(match.provider);
-      }
+    const days = await openingsFor(
+      candidates.map((p) => p.id),
+      start,
+      input.durationMinutes,
+    );
+    for (const p of candidates) {
+      const day = days.get(p.id)!;
+      const match = {
+        available: day.available,
+        provider: {
+          ...publicProfile(p),
+          clinic: p.clinic,
+          ...(input.includeTimes === "true" && {
+            availableTimes: day.availableTimes,
+          }),
+        },
+      };
+      if (match.available) providers.push(match.provider);
+      else if (match.provider.availableTimes?.length)
+        alternatives.push(match.provider);
     }
     const offset = (input.page - 1) * 10;
     res.json({

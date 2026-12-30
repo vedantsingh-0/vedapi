@@ -3,6 +3,7 @@ import {
   sealAcademicRoll,
 } from "../../physiotherapist/documents.js";
 import type { User, Prisma } from "@prisma/client";
+import { checkCode, consumeCode } from "./email.js";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../../db.js";
 import type { AccessTokenPayload } from "../utils/tokens.js";
@@ -63,7 +64,11 @@ export async function register(
   const { name, email, phone, password, role: inputRole, clinicId } = input;
   const role = inputRole as string;
 
-  const existingUser = await findUserByEmail(email);
+  const proof = await checkCode(email, input.emailCode);
+  const existingUser = await prisma.user.findFirst({
+    where: { email: { equals: email, mode: "insensitive" } },
+    select: { id: true },
+  });
   if (existingUser) {
     throw ApiError.conflict("EMAIL_EXISTS", "Email already registered");
   }
@@ -129,70 +134,73 @@ export async function register(
 
   const profileId = "c" + randomUUID().replace(/-/g, "");
   // Create the account, profile, and referral together or not at all.
-  const user = await prisma.user.create({
-    data: {
-      name,
-      email,
-      phone,
-      passwordHash,
-      role: inputRole,
-      clinicId,
-      accountStatus:
-        role === "PHYSIOTHERAPIST" ? "PENDING_VERIFICATION" : "ACTIVE",
-      patient:
-        role === "PATIENT"
-          ? {
-              create: {
-                clinicId,
-                firstName: name.split(" ")[0],
-                lastName: name.split(" ").slice(1).join(" ") || name,
-                email,
-                phone,
-                referredById,
-              },
-            }
-          : undefined,
-      physiotherapist:
-        role === "PHYSIOTHERAPIST"
-          ? {
-              create: {
-                clinicId: clinicId || null,
-                displayName: name,
-                id: profileId,
-                documents: {
-                  create: encryptDocuments(
-                    input.professional!.documents,
-                    profileId,
-                    input.professional!.rollNumber,
-                  ),
+  const user = await prisma.$transaction(async (tx) => {
+    if (proof) await consumeCode(tx, proof);
+    return tx.user.create({
+      data: {
+        emailVerified: proof ? new Date() : null,
+        name,
+        email,
+        phone,
+        passwordHash,
+        role: inputRole,
+        clinicId,
+        accountStatus:
+          role === "PHYSIOTHERAPIST" ? "PENDING_VERIFICATION" : "ACTIVE",
+        patient:
+          role === "PATIENT"
+            ? {
+                create: {
+                  clinicId,
+                  firstName: name.split(" ")[0],
+                  lastName: name.split(" ").slice(1).join(" ") || name,
+                  email,
+                  phone,
+                  referredById,
                 },
-                graduationYear: input.professional?.graduationYear,
-                academicRecord:
-                  input.professional?.rollNumber &&
-                  !input.professional.documents.qualification
-                    ? {
-                        create: {
-                          encryptedRollNumber: sealAcademicRoll(
-                            input.professional.rollNumber,
-                            profileId,
-                          ),
-                        },
-                      }
-                    : undefined,
-                qualification: input.professional?.qualification,
-                institution: input.professional?.institution,
-                licenseNumber: input.professional?.licenseNumber,
-                verificationStatus: "PENDING",
-              },
-            }
-          : undefined,
-    },
-    include: {
-      patient: { select: { id: true } },
-      physiotherapist: { select: { id: true, verificationStatus: true } },
-    },
+              }
+            : undefined,
+        physiotherapist:
+          role === "PHYSIOTHERAPIST"
+            ? {
+                create: {
+                  clinicId: clinicId || null,
+                  displayName: name,
+                  id: profileId,
+                  documents: {
+                    create: encryptDocuments(
+                      input.professional!.documents,
+                      profileId,
+                      input.professional!.rollNumber,
+                    ),
+                  },
+                  graduationYear: input.professional?.graduationYear,
+                  academicRecord:
+                    input.professional?.rollNumber &&
+                    !input.professional.documents.qualification
+                      ? {
+                          create: {
+                            encryptedRollNumber: sealAcademicRoll(
+                              input.professional.rollNumber,
+                              profileId,
+                            ),
+                          },
+                        }
+                      : undefined,
+                  qualification: input.professional?.qualification,
+                  institution: input.professional?.institution,
+                  licenseNumber: input.professional?.licenseNumber,
+                  verificationStatus: "PENDING",
+                },
+              }
+            : undefined,
+      },
+      include: {
+        patient: { select: { id: true } },
+        physiotherapist: { select: { id: true, verificationStatus: true } },
+      },
+    });
   });
-
   const tokens =
     user.accountStatus === "ACTIVE"
       ? await generateTokens(user, userAgent, ipAddress)
@@ -227,7 +235,11 @@ export async function login(
 ): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
   const { email, password } = input;
 
-  const user = await findUserByEmail(email);
+  const user =
+    (await findUserByEmail(email)) ??
+    (email !== email.toLowerCase()
+      ? await findUserByEmail(email.toLowerCase())
+      : null);
   if (!user) {
     throw ApiError.unauthorized(
       "INVALID_CREDENTIALS",

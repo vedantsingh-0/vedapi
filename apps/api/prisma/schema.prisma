@@ -118,6 +118,8 @@ model User {
   physiotherapist Physiotherapist?
   refreshTokens   RefreshToken[]
   academicReviews AcademicRecord[] @relation("AcademicReviewer")
+  callbacks CallbackWork[]
+  callbackActions CallbackEvent[]
 
   @@index([clinicId])
   @@index([email])
@@ -606,6 +608,10 @@ model IntroCall {
   physiotherapist   Physiotherapist @relation(fields: [physiotherapistId], references: [id], onDelete: Cascade)
   service           Service         @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
+  work CallbackWork?
+  actions CallbackEvent[]
+  @@index([status, preferredAt])
+  @@index([serviceId])
   @@index([patientId, preferredAt])
   @@index([physiotherapistId, preferredAt])
   @@map("intro_calls")
@@ -640,4 +646,44 @@ model AcademicRecord {
 
   @@index([reviewerId])
   @@map("academic_records")
+}
+
+
+model CallbackWork {
+  callId String @id
+  ownerId String?
+  outcome String?
+  followUpAt DateTime?
+  version Int @default(1)
+  updatedAt DateTime @updatedAt
+  call IntroCall @relation(fields:[callId],references:[id],onDelete:Cascade)
+  owner User? @relation(fields:[ownerId],references:[id],onDelete:SetNull)
+  @@index([ownerId])
+  @@index([followUpAt])
+  @@map("callback_work")
+}
+
+model CallbackEvent {
+  id String @id @default(cuid())
+  callId String
+  actorId String
+  action String
+  occurredAt DateTime @default(now())
+  actor User @relation(fields:[actorId],references:[id],onDelete:Restrict)
+  call IntroCall @relation(fields:[callId],references:[id],onDelete:Cascade)
+  @@index([callId,occurredAt])
+  @@index([actorId])
+  @@map("callback_events")
+}
+
+model EmailChallenge {
+  addressKey String @id
+  digest String
+  expiresAt DateTime
+  issuedAt DateTime
+  attempts Int @default(0)
+  sentCount Int @default(1)
+  windowStart DateTime
+  @@index([expiresAt])
+  @@map("email_challenges")
 }

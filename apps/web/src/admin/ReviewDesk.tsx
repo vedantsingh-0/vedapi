@@ -1,3 +1,4 @@
+import { WorkDesk } from "./WorkDesk";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import {
@@ -43,7 +44,9 @@ export function ReviewDesk({
 }) {
   const [params, setParams] = useSearchParams();
   const value = params.get("view");
+  const applicant = params.get("applicant");
   const view =
+    value === "work" ||
     value === "bookings" ||
     value === "slots" ||
     value === "calls" ||
@@ -78,11 +81,12 @@ export function ReviewDesk({
       };
     }
     const params = new URLSearchParams({
-      verificationStatus: filter,
-      page: String(page),
+      verificationStatus: applicant ? "PENDING" : filter,
+      page: String(applicant ? 1 : page),
       limit: "12",
-      name,
+      name: applicant ? "" : name,
     });
+    if (applicant) params.set("applicant", applicant);
     void Promise.all([
       api.get<Overview>("/api/admin/overview"),
       api.get<Queue>("/api/physiotherapists?" + params),
@@ -110,9 +114,10 @@ export function ReviewDesk({
     return () => {
       cancelled = true;
     };
-  }, [filter, name, page, revision, view]);
+  }, [filter, name, page, revision, view, applicant]);
   const profile = queue?.physiotherapists.find((item) => item.id === selected);
   function change(status: Status, search: string, next = 1, feedback = "") {
+    if (applicant) setParams({});
     setQueue(undefined);
     setSelected(undefined);
     setFilter(status);
@@ -182,8 +187,18 @@ export function ReviewDesk({
         <nav className="ad-nav" aria-label="Administration">
           <button
             type="button"
+            aria-pressed={view === "work"}
+            onClick={() => setParams({ view: "work" })}
+          >
+            Work queue
+          </button>
+          <button
+            type="button"
             aria-pressed={view === "applications"}
-            onClick={() => setParams({})}
+            onClick={() => {
+              setParams({});
+              change("PENDING", "");
+            }}
           >
             Physiotherapists
           </button>
@@ -206,10 +221,20 @@ export function ReviewDesk({
             Receptionist
           </Link>
         </nav>
-        {view !== "applications" ? (
+        {view === "work" ? (
+          <WorkDesk revision={revision} />
+        ) : view !== "applications" ? (
           <Operations view={view} revision={revision} />
         ) : (
           <>
+            {applicant && (
+              <button
+                className="admin-link"
+                onClick={() => change("PENDING", "")}
+              >
+                Back to all applications
+              </button>
+            )}
             <div className="ad-row ad-controls">
               <div
                 className="ad-tabs"

@@ -122,18 +122,31 @@ export async function createServiceArea(
 ): Promise<ServiceAreaOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const serviceArea = await prisma.serviceArea.create({
-    data: {
-      physiotherapistId,
-      name: input.name,
-      city: input.city,
-      state: input.state,
-      postalCode: input.postalCode,
-      latitude: input.latitude,
-      longitude: input.longitude,
-      radiusKm: input.radiusKm ?? 10,
-      isActive: input.isActive ?? true,
-    },
+  const serviceArea = await prisma.$transaction(async (tx) => {
+    if (input.name.startsWith("Varanasi: ")) {
+      await tx.$queryRaw`SELECT id FROM physiotherapists WHERE id = ${physiotherapistId} FOR UPDATE`;
+      const present = await tx.serviceArea.findFirst({
+        where: { physiotherapistId, name: input.name },
+      });
+      if (present)
+        throw ApiError.conflict(
+          "AREA_ALREADY_ADDED",
+          "This area is already on your profile. Reload your settings.",
+        );
+    }
+    return tx.serviceArea.create({
+      data: {
+        physiotherapistId,
+        name: input.name,
+        city: input.city,
+        state: input.state,
+        postalCode: input.postalCode,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        radiusKm: input.radiusKm ?? 10,
+        isActive: input.isActive ?? true,
+      },
+    });
   });
 
   return serviceArea;
@@ -158,6 +171,17 @@ export async function updateServiceArea(
     );
   }
 
+  if (
+    input.name?.startsWith("Varanasi: ") &&
+    input.name !== existing.name &&
+    (await prisma.serviceArea.findFirst({
+      where: { physiotherapistId, name: input.name },
+    }))
+  )
+    throw ApiError.conflict(
+      "AREA_ALREADY_ADDED",
+      "This area is already on your profile.",
+    );
   const updated = await prisma.serviceArea.update({
     where: { id: params.id },
     data: {

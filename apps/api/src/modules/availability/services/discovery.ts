@@ -1,7 +1,7 @@
 import { prisma } from "../../../db.js";
 import { occupiedStatuses } from "../../booking/services/occupied.js";
-import { fitsWorkingHours, workingDay } from "./availability.js";
-import { homeStart, indiaDay, indiaTime } from "./india-time.js";
+import { fitsWorkingHours, getDayOfWeek } from "./availability.js";
+import { calendarDate, homeStart, indiaDay, indiaTime } from "./india-time.js";
 
 // Explicit allowlist for patient-facing results. No contact or verification data.
 export const profileFields = {
@@ -37,17 +37,47 @@ export function publicProfile(p: Profile) {
 }
 
 // Only expose bookable start times, never appointment records or patient details.
-export async function openings(
-  physiotherapistId: string,
+function group<T extends { physiotherapistId: string }>(items: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const row of items) {
+    const group = groups.get(row.physiotherapistId);
+    if (group) group.push(row);
+    else groups.set(row.physiotherapistId, [row]);
+  }
+  return groups;
+}
+
+// Load a single day for the whole candidate set, not four queries per person.
+export async function openingsFor(
+  ids: string[],
   preferred: Date,
   minutes: number,
   isCall = false,
 ) {
+  const results = new Map<string, ReturnType<typeof calculate>>();
+  if (!ids.length) return results;
   const day = indiaDay(preferred);
   const start = homeStart(day, "00:00");
   const end = new Date(+start + 86400000);
-  const [hours, visits, calls] = await Promise.all([
-    workingDay(day, physiotherapistId),
+  const date = calendarDate(day);
+  const physiotherapistId = { in: ids };
+  const [hours, exceptions, visits, calls] = await Promise.all([
+    prisma.availabilitySlot.findMany({
+      where: {
+        physiotherapistId,
+        dayOfWeek: getDayOfWeek(date),
+        isActive: true,
+      },
+      select: { physiotherapistId: true, startTime: true, endTime: true },
+    }),
+    prisma.availabilityException.findMany({
+      where: {
+        physiotherapistId,
+        isActive: true,
+        date: { gte: date, lt: new Date(+date + 86400000) },
+      },
+      select: { physiotherapistId: true, startTime: true, endTime: true },
+    }),
     prisma.booking.findMany({
       where: {
         physiotherapistId,
@@ -55,7 +85,11 @@ export async function openings(
         scheduledStart: { lt: end },
         scheduledEnd: { gt: start },
       },
-      select: { scheduledStart: true, scheduledEnd: true },
+      select: {
+        physiotherapistId: true,
+        scheduledStart: true,
+        scheduledEnd: true,
+      },
     }),
     prisma.introCall.findMany({
       where: {
@@ -63,22 +97,58 @@ export async function openings(
         status: "CONFIRMED",
         preferredAt: { gt: new Date(+start - 1800000), lt: end },
       },
-      select: { preferredAt: true },
+      select: { physiotherapistId: true, preferredAt: true },
     }),
   ]);
+  const bySlot = group(hours),
+    byException = group(exceptions),
+    byVisit = group(visits),
+    byCall = group(calls);
   const now = Date.now();
+  for (const id of ids)
+    results.set(
+      id,
+      calculate(
+        start,
+        preferred,
+        minutes,
+        isCall,
+        now,
+        bySlot.get(id) ?? [],
+        byException.get(id) ?? [],
+        byVisit.get(id) ?? [],
+        byCall.get(id) ?? [],
+      ),
+    );
+  return results;
+}
+
+export async function openings(
+  id: string,
+  preferred: Date,
+  minutes: number,
+  isCall = false,
+) {
+  return (await openingsFor([id], preferred, minutes, isCall)).get(id)!;
+}
+function calculate(
+  start: Date,
+  preferred: Date,
+  minutes: number,
+  isCall: boolean,
+  now: number,
+  slots: Parameters<typeof fitsWorkingHours>[2],
+  exceptions: Parameters<typeof fitsWorkingHours>[3],
+  visits: { scheduledStart: Date; scheduledEnd: Date }[],
+  calls: { preferredAt: Date }[],
+) {
   const free = (minute: number) => {
     const from = +start + minute * 60000;
     const until = from + minutes * 60000;
     return (
       from > now &&
       (!isCall || from <= now + 30 * 86400000) &&
-      fitsWorkingHours(
-        minute,
-        minute + minutes,
-        hours.slots,
-        hours.exceptions,
-      ) &&
+      fitsWorkingHours(minute, minute + minutes, slots, exceptions) &&
       !visits.some(
         (v) => +v.scheduledStart < until && +v.scheduledEnd > from,
       ) &&

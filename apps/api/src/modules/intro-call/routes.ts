@@ -1,5 +1,6 @@
 import {
   openings,
+  openingsFor,
   profileFields,
   publicProfile,
 } from "../availability/services/discovery.js";
@@ -7,6 +8,7 @@ import { checkAvailability } from "../availability/services/availability.js";
 import { indiaTime } from "../availability/services/india-time.js";
 import { occupiedStatuses } from "../booking/services/occupied.js";
 import { ensureCallFree } from "./schedule.js";
+import type { AccessTokenPayload } from "../auth/utils/tokens.js";
 import { randomBytes } from "node:crypto";
 import {
   Router,
@@ -136,24 +138,24 @@ router.get(
     }
     const providers = [];
     const alternatives = [];
-    for (let i = 0; i < candidates.length; i += 8) {
-      const matches = await Promise.all(
-        candidates.slice(i, i + 8).map(async (p) => {
-          const day = await openings(p.id, preferred, 30, true);
-          return {
-            available: day.available,
-            provider: {
-              ...publicProfile(p),
-              availableTimes: day.availableTimes,
-            },
-          };
-        }),
-      );
-      for (const match of matches) {
-        if (match.available) providers.push(match.provider);
-        else if (match.provider.availableTimes.length)
-          alternatives.push(match.provider);
-      }
+    const days = await openingsFor(
+      candidates.map((p) => p.id),
+      preferred,
+      30,
+      true,
+    );
+    for (const p of candidates) {
+      const day = days.get(p.id)!;
+      const match = {
+        available: day.available,
+        provider: {
+          ...publicProfile(p),
+          availableTimes: day.availableTimes,
+        },
+      };
+      if (match.available) providers.push(match.provider);
+      else if (match.provider.availableTimes.length)
+        alternatives.push(match.provider);
     }
     res.json({ providers, alternatives });
   }),
@@ -259,6 +261,8 @@ export async function changeCall(
     status: "CONFIRMED" | "CANCELLED" | "COMPLETED";
     preferredAt?: Date;
     expectedAt?: Date;
+    staff?: AccessTokenPayload;
+    workVersion?: number;
   },
 ) {
   const { status, preferredAt, expectedAt } = input;
@@ -318,11 +322,29 @@ export async function changeCall(
           durationMinutes: 30,
         },
         call.physiotherapistId,
+        tx,
       );
       if (!available)
         throw ApiError.conflict(
           "NOT_AVAILABLE",
           "Choose a time within the physiotherapist’s working hours.",
+        );
+    }
+    await tx.$queryRaw`SELECT id FROM intro_calls WHERE id = ${call.id} FOR UPDATE`;
+    const work = await tx.callbackWork.findUnique({
+      where: { callId: call.id },
+      select: { version: true, ownerId: true },
+    });
+    if (input.staff) {
+      if ((input.workVersion ?? 0) !== (work?.version ?? 0))
+        throw ApiError.conflict(
+          "STALE_WORK",
+          "Refresh the queue before updating this call.",
+        );
+      if (work?.ownerId && work.ownerId !== input.staff.sub)
+        throw ApiError.forbidden(
+          "OWNER_REQUIRED",
+          "This call is assigned to another staff member.",
         );
     }
     const updated = await tx.introCall.updateMany({
@@ -339,6 +361,19 @@ export async function changeCall(
         "STALE_CALL",
         "The call has changed. Refresh to see its current status.",
       );
+    if (work)
+      await tx.callbackWork.update({
+        where: { callId: call.id },
+        data: { outcome: null, followUpAt: null, version: { increment: 1 } },
+      });
+    if (input.staff)
+      await tx.callbackEvent.create({
+        data: {
+          callId: call.id,
+          actorId: input.staff.sub,
+          action: preferredAt ? "RESCHEDULED" : status,
+        },
+      });
     return { status, preferredAt: start };
   });
 }

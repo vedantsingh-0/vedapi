@@ -779,6 +779,21 @@ export default function BookingForm({
                   setChosen(p);
                 }}
               />
+              {!results.providers.length && !results.alternatives?.length && (
+                <div className="v-actions">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const date = indiaDate(Date.parse(f.date) + 86400000);
+                      change({ date });
+                      void search(1, { ...f, date });
+                    }}
+                  >
+                    Check the next day at the same time
+                  </button>
+                </div>
+              )}
               {results.totalPages > 1 && (
                 <div className="v-actions">
                   <button

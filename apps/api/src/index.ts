@@ -1,3 +1,4 @@
+import { emailEnabled } from "./modules/auth/services/email.js";
 import "dotenv/config";
 import express from "express";
 import { stagingAccess, stagingWeb } from "./staging.js";
@@ -24,6 +25,10 @@ import { correlationId } from "./common/middleware/correlation-id.js";
 
 const app = express();
 const staging = process.env.VEDAPI_STAGING === "true";
+if (!emailEnabled() && process.env.NODE_ENV === "production" && !staging)
+  throw new Error(
+    "A verified signup email sender is required outside staging.",
+  );
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
 app.use(

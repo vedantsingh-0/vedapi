@@ -29,6 +29,7 @@ type Props = {
     email: string,
     password: string,
     referralCode?: string,
+    emailCode?: string,
   ) => Promise<void>;
   demo?: boolean;
   from?: string;
@@ -68,6 +69,44 @@ export function SignIn({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(sessionError ?? "");
   const [submitted, setSubmitted] = useState(false);
+  const [sentTo, setSentTo] = useState("");
+  const [code, setCode] = useState("");
+  const [resendAt, setResendAt] = useState(0);
+  useEffect(() => {
+    setSentTo("");
+    setCode("");
+    setResendAt(0);
+  }, [email, registering, role]);
+  useEffect(() => {
+    if (!resendAt) return;
+    const timer = setTimeout(
+      () => setResendAt(0),
+      Math.max(0, resendAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [resendAt]);
+  async function send() {
+    const target = email.trim().toLowerCase();
+    await api.post("/api/auth/email-code", { email: target }, false);
+    setSentTo(target);
+    setCode("");
+    setResendAt(Date.now() + 60000);
+  }
+  async function resend() {
+    setBusy(true);
+    setError("");
+    try {
+      await send();
+    } catch (e) {
+      setError(
+        e instanceof ApiError
+          ? e.message
+          : "Unable to send a new code. Please try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   const home = demo ? "/login" : "/";
   function choose(next: PortalRole) {
     if (next === role && !registering && !uploading) return;
@@ -114,6 +153,16 @@ export function SignIn({
     }
     setBusy(true);
     try {
+      if (registering && !sentTo) {
+        const options = await api.get<{ emailVerification: boolean }>(
+          "/api/auth/signup-options",
+          false,
+        );
+        if (options.emailVerification) {
+          await send();
+          return;
+        }
+      }
       if (uploading) {
         const form = new FormData(e.currentTarget);
         const files = await documents(form);
@@ -161,6 +210,7 @@ export function SignIn({
           "/api/auth/register",
           {
             role: "PHYSIOTHERAPIST",
+            emailCode: code || undefined,
             name: name.trim(),
             email: email.trim(),
             password,
@@ -187,6 +237,7 @@ export function SignIn({
           email.trim(),
           password,
           referral.trim() || undefined,
+          code || undefined,
         );
       else await login(email.trim(), password, role);
     } catch (err) {
@@ -376,6 +427,40 @@ export function SignIn({
                     />
                   </span>
                 </label>
+                {registering && sentTo && (
+                  <div className="vd-code">
+                    <label htmlFor="emailCode">
+                      Email verification code
+                      <span className="vd-input">
+                        <input
+                          id="emailCode"
+                          required
+                          autoComplete="one-time-code"
+                          inputMode="numeric"
+                          maxLength={6}
+                          pattern="[0-9]{6}"
+                          placeholder="6 digits"
+                          value={code}
+                          onChange={(e) =>
+                            setCode(e.target.value.replace(/[^0-9]/g, ""))
+                          }
+                        />
+                      </span>
+                    </label>
+                    <p role="status">
+                      Check {sentTo} for your code. It expires in 10 minutes.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy || !!resendAt}
+                      onClick={() => void resend()}
+                    >
+                      {resendAt
+                        ? "Resend available after 1 minute"
+                        : "Resend code"}
+                    </button>
+                  </div>
+                )}
                 <label htmlFor="password">
                   Password
                   <span className="vd-input">
@@ -458,11 +543,14 @@ export function SignIn({
                 <button type="submit" className="primary" disabled={busy}>
                   {busy
                     ? "Please wait…"
-                    : applying || uploading
-                      ? "Submit for verification"
-                      : registering
-                        ? "Create patient account"
-                        : "Sign in"}
+                    : registering && sentTo
+                      ? "Verify email and " +
+                        (applying ? "submit application" : "create account")
+                      : applying || uploading
+                        ? "Submit for verification"
+                        : registering
+                          ? "Create patient account"
+                          : "Sign in"}
                   <ArrowRight />
                 </button>
               )}

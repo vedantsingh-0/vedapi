@@ -1,3 +1,4 @@
+import { updateWork, workFields, visibleWork, dueToday } from "./work.js";
 import type { AccessTokenPayload } from "../auth/utils/tokens.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -45,15 +46,32 @@ const scope = (user: AccessTokenPayload): Prisma.IntroCallWhereInput => {
 router.get(
   "/calls",
   handle(async (req, res) => {
-    const { page } = z
-      .object({ page: z.coerce.number().int().min(1).max(10000).default(1) })
+    const { page, filter } = z
+      .object({
+        filter: z.enum(["today", "mine", "unclaimed"]).optional(),
+        page: z.coerce.number().int().min(1).max(10000).default(1),
+      })
       .strict()
       .parse(req.query);
-    const where = scope(req.user!);
+    const where = {
+      ...scope(req.user!),
+      ...(filter === "today"
+        ? dueToday()
+        : filter === "mine"
+          ? { work: { is: { ownerId: req.user!.sub } } }
+          : filter === "unclaimed"
+            ? { OR: [{ work: null }, { work: { is: { ownerId: null } } }] }
+            : {}),
+    };
     const [items, total] = await Promise.all([
       prisma.introCall.findMany({
         where,
-        select: { ...select, physiotherapistId: true },
+        select: {
+          ...select,
+          work: { select: workFields },
+          physiotherapist: { select: { displayName: true, clinicId: true } },
+          physiotherapistId: true,
+        },
         orderBy: [{ preferredAt: "asc" }, { id: "asc" }],
         skip: (page - 1) * 20,
         take: 20,
@@ -77,8 +95,32 @@ router.get(
           },
         })
       : [];
+    const staff =
+      req.user!.role === "PLATFORM_ADMIN" && items.length
+        ? await prisma.user.findMany({
+            where: {
+              role: "RECEPTIONIST",
+              accountStatus: "ACTIVE",
+              clinicId: {
+                in: items.flatMap((c) =>
+                  c.physiotherapist.clinicId
+                    ? [c.physiotherapist.clinicId]
+                    : [],
+                ),
+              },
+              clinic: { isActive: true },
+            },
+            select: { id: true, name: true, clinicId: true },
+            orderBy: { name: "asc" },
+          })
+        : [];
     const calls = items.map(({ physiotherapistId, ...c }) => ({
       ...c,
+      physiotherapist: { displayName: c.physiotherapist.displayName },
+      work: visibleWork(c.work, req.user!, c.physiotherapist.clinicId),
+      assignees: staff
+        .filter((u) => u.clinicId === c.physiotherapist.clinicId)
+        .map(({ id, name }) => ({ id, name })),
       conflict: visits.some(
         (v) =>
           v.physiotherapistId === physiotherapistId &&
@@ -89,6 +131,15 @@ router.get(
     res
       .set("Cache-Control", "private, no-store")
       .json({ calls, total, page, pages: Math.ceil(total / 20) });
+  }),
+);
+router.patch(
+  "/calls/:id/work",
+  handle(async (req, res) => {
+    const id = z.string().cuid().parse(req.params.id);
+    res.json(
+      await updateWork({ id, ...scope(req.user!) }, req.user!, req.body),
+    );
   }),
 );
 router.patch(
@@ -103,6 +154,7 @@ router.patch(
           .datetime()
           .transform((s) => new Date(s))
           .optional(),
+        workVersion: z.number().int().min(0).optional(),
         patientAgreed: z.literal(true).optional(),
         expectedAt: z
           .string()
@@ -119,7 +171,10 @@ router.patch(
         "CONSENT_REQUIRED",
         "Confirm the new time with the patient first.",
       );
-    const result = await changeCall({ id, ...scope(req.user!) }, input);
+    const result = await changeCall(
+      { id, ...scope(req.user!) },
+      { ...input, staff: req.user! },
+    );
     res.json(result);
   }),
 );

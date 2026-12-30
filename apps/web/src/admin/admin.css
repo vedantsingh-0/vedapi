@@ -556,3 +556,39 @@
 .ad-academic .ad-actions {
   margin-top: 0;
 }
+.ad-work .ad-day,
+.ad-search-check,
+.ad-work .admin-link {
+  margin-top: 1rem;
+}
+.ad-work-row {
+  display: grid;
+  gap: 0.22rem;
+  padding: 0.9rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.ad-work-row small {
+  color: var(--muted);
+}
+.ad-work-row:hover strong {
+  color: var(--green);
+  text-decoration: underline;
+}
+.rc-owner,
+.ad-match {
+  background: #f2f8f5;
+  border-radius: 0.8rem;
+  padding: 1rem;
+  margin: 1rem 0;
+}
+.rc-owner .ad-actions,
+.rc-owner .ad-filters {
+  margin: 0.65rem 0 0;
+}
+.rc-owner .ad-actions button {
+  background: white;
+  color: var(--green);
+}
+.ad-search-check .ad-filters select {
+  max-width: min(19rem, 72vw);
+}

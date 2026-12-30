@@ -5,7 +5,11 @@ export const registerSchema = z.object({
   body: z
     .object({
       name: z.string().trim().min(2).max(100),
-      email: z.string().email(),
+      email: z.string().trim().max(254).email().toLowerCase(),
+      emailCode: z
+        .string()
+        .regex(/^\d{6}$/)
+        .optional(),
       phone: z.string().min(10).max(15).optional(),
       password: z
         .string()

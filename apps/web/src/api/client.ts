@@ -198,7 +198,8 @@ async function request<T>(
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>(path, { method: "GET" }),
+  get: <T>(path: string, auth = true) =>
+    request<T>(path, { method: "GET", auth }),
   post: <T>(path: string, body?: unknown, auth = true) =>
     request<T>(path, { method: "POST", body, auth }),
   book: <T>(body: object, idempotencyKey: string) =>

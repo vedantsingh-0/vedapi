@@ -48,6 +48,7 @@ export const adminReviewVerificationSchema = z.object({
 export const listPhysiotherapistsQuerySchema = z.object({
   query: z.object({
     name: z.string().max(100).optional(),
+    applicant: z.string().cuid().optional(),
     clinicId: z.string().cuid().optional(),
     verificationStatus: z.enum(["PENDING", "VERIFIED", "REJECTED"]).optional(),
     isActive: z.coerce.boolean().optional(),

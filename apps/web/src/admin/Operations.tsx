@@ -100,9 +100,12 @@ export function BookingItem({ item }: { item: Booking }) {
 
 function BookingList({ revision }: { revision: number }) {
   const [page, go] = useState(1);
-  const [date, setDate] = useState("");
-  const [status, setStatus] = useState("");
+  const [initial] = useSearchParams();
+  const [provider, setProvider] = useState(initial.get("provider") || "");
+  const [date, setDate] = useState(initial.get("date") || "");
+  const [status, setStatus] = useState(initial.get("status") || "");
   const params = new URLSearchParams({ page: String(page) });
+  if (provider) params.set("provider", provider);
   if (date) params.set("date", date);
   if (status) params.set("status", status);
   const result = useAdminData<Page<Booking>>("bookings?" + params, revision);
@@ -153,10 +156,12 @@ function BookingList({ revision }: { revision: number }) {
             ))}
           </select>
         </label>
-        {(date || status) && (
+        {provider && <span>Selected physiotherapist only</span>}
+        {(date || status || provider) && (
           <button
             type="button"
             onClick={() => {
+              setProvider("");
               setDate("");
               setStatus("");
               go(1);
@@ -298,6 +303,7 @@ export function Operations({
   const [params] = useSearchParams();
   if (view === "slots")
     return <Slots revision={revision} key={params.toString()} />;
-  if (view === "bookings") return <BookingList revision={revision} />;
+  if (view === "bookings")
+    return <BookingList key={params.toString()} revision={revision} />;
   return <OtherList key={view} view={view} revision={revision} />;
 }

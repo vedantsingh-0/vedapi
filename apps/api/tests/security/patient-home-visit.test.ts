@@ -723,6 +723,8 @@ describe("Patient home visit flow", () => {
       "providers",
       "calls",
       "treatments",
+      "work",
+      "diagnose",
     ]) {
       const path = "/api/admin/" + route;
       await request(app).get(path).expect(401);
@@ -839,6 +841,26 @@ describe("Patient home visit flow", () => {
         id: booking.id,
         status: "ACCEPTED",
       });
+      const check = (when: string, locality = "Nagwa") =>
+        request(app)
+          .get("/api/admin/diagnose")
+          .query({
+            provider,
+            service: serviceId,
+            locality,
+            start: new Date(day + "T" + when + ":00+05:30").toISOString(),
+          })
+          .set("Authorization", auth(admin.token))
+          .expect(200);
+      expect((await check("09:00")).body).toMatchObject({
+        addressCheck: true,
+        reasons: [],
+      });
+      expect((await check("10:00")).body.reasons.join()).toContain("overlaps");
+      expect((await check("11:00")).body.reasons.join()).toContain("blocked");
+      expect((await check("09:00", "Other")).body.reasons.join()).toContain(
+        "outside",
+      );
       const hours = await get("slots");
       expect(hours.body.home).toEqual(["09:00", "09:15"]);
       expect(hours.body.clinic).toEqual([]);
@@ -1532,6 +1554,15 @@ describe("Free intro calls and referrals", () => {
       })
       .expect(201);
     const url = areas + "/" + added.body.serviceArea.id;
+    await request(app)
+      .post(areas)
+      .set("Authorization", auth(therapist))
+      .send({
+        name: "Varanasi: Bhulanpur",
+        city: "Varanasi",
+        state: "Uttar Pradesh",
+      })
+      .expect(409);
     try {
       await request(app)
         .patch(url)
@@ -1550,10 +1581,18 @@ describe("Free intro calls and referrals", () => {
         .set("Authorization", auth(therapist))
         .send({ name: "Varanasi: Nagwa" })
         .expect(200);
+      await db.patientAddress.update({
+        where: { id: addressId },
+        data: { state: "U.P." },
+      });
       expect((await search(patient)).body.providers).toEqual([
         { id: provider, displayName: "one" },
       ]);
     } finally {
+      await db.patientAddress.update({
+        where: { id: addressId },
+        data: { state: "Uttar Pradesh" },
+      });
       await db.serviceArea.update({
         where: { id: existing.id },
         data: { isActive: true },
@@ -1639,12 +1678,69 @@ describe("Free intro calls and referrals", () => {
         .set("Authorization", auth(token))
         .send({})
         .expect(403);
+      const task = (key: string, body: object) =>
+        request(app)
+          .patch("/api/reception/calls/" + call.id + "/work")
+          .set("Authorization", auth(key))
+          .send(body);
+      await task(patient, { action: "CLAIM", version: 0 }).expect(403);
+      await task(token, {
+        action: "ASSIGN",
+        version: 0,
+        ownerId: staff,
+      }).expect(403);
+      await task(admin.token, {
+        action: "ASSIGN",
+        version: 0,
+        ownerId: providerUser,
+      }).expect(400);
+      await task(admin.token, {
+        action: "ASSIGN",
+        version: 0,
+        ownerId: staff,
+      }).expect(200);
+      await task(token, { action: "CLAIM", version: 0 }).expect(409);
+      await task(admin.token, {
+        action: "NO_ANSWER",
+        version: 1,
+        followUpAt: start,
+      }).expect(403);
+      await task(token, {
+        action: "NO_ANSWER",
+        version: 1,
+        followUpAt: start,
+      }).expect(200);
+      expect(
+        (await get(token)).body.calls.find(
+          (c: { id: string }) => c.id === call.id,
+        ).work,
+      ).toMatchObject({ mine: true, version: 2, followUpAt: start });
       await post(call.id, {}).expect(409);
+      await post(call.id, { workVersion: 2 }).expect(409);
+      expect((await mine(patient)).body.calls[0]).not.toHaveProperty("work");
+      expect(
+        (await db.introCall.findUniqueOrThrow({ where: { id: call.id } }))
+          .status,
+      ).toBe("REQUESTED");
       const preferredAt = new Date(
         +new Date(start) + 86400000 + 3600000,
       ).toISOString();
       await post(call.id, { preferredAt }).expect(400);
-      await post(call.id, { preferredAt, patientAgreed: true }).expect(200);
+      await post(call.id, {
+        preferredAt,
+        patientAgreed: true,
+        workVersion: 2,
+      }).expect(200);
+      expect(
+        (
+          await db.callbackWork.findUniqueOrThrow({
+            where: { callId: call.id },
+          })
+        ).followUpAt,
+      ).toBeNull();
+      expect(await db.callbackEvent.count({ where: { callId: call.id } })).toBe(
+        3,
+      );
       await post(call.id, { preferredAt, patientAgreed: true }).expect(409);
       expect((await mine(patient)).body.calls[0]).toMatchObject({
         preferredAt,

@@ -143,8 +143,11 @@ export async function providers(query: unknown) {
 }
 
 export async function treatments(query: unknown) {
-  const input = z.object({ page }).strict().parse(query);
-  const where = { isActive: true };
+  const input = z
+    .object({ page, type: z.enum(["HOME_VISIT", "CLINIC_VISIT"]).optional() })
+    .strict()
+    .parse(query);
+  const where = { isActive: true, visitType: input.type };
   const [items, total] = await Promise.all([
     prisma.service.findMany({
       where,

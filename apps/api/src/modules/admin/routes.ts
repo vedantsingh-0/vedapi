@@ -1,3 +1,4 @@
+import { work, diagnose } from "./work.js";
 import * as schedule from "./schedule.js";
 import { Router } from "express";
 import { prisma } from "../../db.js";
@@ -10,7 +11,7 @@ router.use(authenticate, authorize("PLATFORM_ADMIN"), (_req, res, next) => {
   res.set("Cache-Control", "private, no-store");
   next();
 });
-for (const [path, read] of Object.entries(schedule)) {
+for (const [path, read] of Object.entries({ ...schedule, work, diagnose })) {
   router.get("/" + path, async (req, res, next) => {
     try {
       res.json(await read(req.query));

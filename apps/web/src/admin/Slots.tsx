@@ -1,3 +1,4 @@
+import { CheckSearch } from "./WorkDesk";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, CalendarDays, Search } from "lucide-react";
@@ -245,7 +246,16 @@ export function Slots({ revision }: { revision: number }) {
       ) : !result?.data ? (
         <p role="status">Loading availability…</p>
       ) : (
-        <DaySummary data={result.data} home={type === "home"} />
+        <>
+          <DaySummary data={result.data} home={type === "home"} />
+          <CheckSearch
+            key={selected + date + type}
+            provider={selected}
+            date={date}
+            home={type === "home"}
+            revision={revision}
+          />
+        </>
       )}
     </>
   );
