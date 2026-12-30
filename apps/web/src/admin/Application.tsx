@@ -185,8 +185,7 @@ export function Application({
         <span className={"ad-status " + status}>{statusName[status]}</span>
       </div>
       <p>
-        {user.email}
-        {user.phone && " · " + user.phone}
+        {[user.email, user.phone].filter(Boolean).join(" · ")}
       </p>
       <dl>
         <div>

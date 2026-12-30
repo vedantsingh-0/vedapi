@@ -42,9 +42,9 @@ export function Profile({
         <div>
           <dt>
             <Mail />
-            Email
+            {user.phone ? "Mobile number" : "Email"}
           </dt>
-          <dd>{user.email}</dd>
+          <dd>{user.phone ?? user.email}</dd>
         </div>
         {!demo && status === "VERIFIED" && user.physiotherapist && (
           <>

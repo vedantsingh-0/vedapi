@@ -1,3 +1,4 @@
+import { identity } from "./identity";
 import type { PortalRole } from "./roles";
 import { AuthContext, type AuthState } from "./useAuth";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -15,7 +16,8 @@ import {
 /** Mirrors the backend `UserWithProfile` contract (GET /api/auth/me). */
 export interface AuthUser {
   id: string;
-  email: string;
+  email: string | null;
+  phone?: string | null;
   name: string;
   role: string;
   clinicId: string | null;
@@ -107,11 +109,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [clear, loadMe]);
 
   const login = useCallback(
-    async (email: string, password: string, expectedRole?: PortalRole) => {
+    async (contact: string, password: string, expectedRole?: PortalRole) => {
       setError(null);
       const res = await api.post<LoginResponse>(
         authPath + "/login",
-        { email, password, expectedRole },
+        { ...identity(contact), password, expectedRole },
         false, // unauthenticated
       );
       setTokens(res.accessToken, res.refreshToken);
@@ -123,14 +125,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const registerPatient = useCallback(
     async (
       name: string,
-      email: string,
+      contact: string,
       password: string,
       referralCode?: string,
-      emailCode?: string,
+      code?: string,
     ) => {
       const result = await api.post<LoginResponse>(
         "/api/auth/register",
-        { name, email, password, role: "PATIENT", referralCode, emailCode },
+        {
+          name,
+          ...identity(contact, code),
+          password,
+          role: "PATIENT",
+          referralCode,
+        },
         false,
       );
       setTokens(result.accessToken, result.refreshToken);

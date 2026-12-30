@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { contactFields, hasContact } from "../auth/schemas/contact.js";
 import { z } from "zod";
 import { prisma } from "../../db.js";
 import { ApiError } from "../../common/errors/api-error.js";
@@ -24,7 +25,7 @@ export const documentsSchema = z
   .strict();
 const pendingSchema = z
   .object({
-    email: z.string().email().max(254),
+    ...contactFields,
     password: z
       .string()
       .min(1)
@@ -35,7 +36,8 @@ const pendingSchema = z
       .object({ registration: file, qualification: file.optional() })
       .strict(),
   })
-  .strict();
+  .strict()
+  .refine(hasContact);
 
 function key() {
   const secret = Buffer.from(process.env.VEDAPI_DOCUMENT_KEY ?? "", "base64");
@@ -160,7 +162,9 @@ export async function reviewDocuments(id: string) {
 export async function addMissingDocuments(body: unknown) {
   const data = pendingSchema.parse(body);
   const user = await prisma.user.findUnique({
-    where: { email: data.email },
+    where: data.phone
+      ? { phone: data.phone, phoneVerified: { not: null } }
+      : { email: data.email },
     select: {
       id: true,
       passwordHash: true,
@@ -170,16 +174,17 @@ export async function addMissingDocuments(body: unknown) {
     },
   });
   const id = user?.physiotherapist?.id;
+  const valid = await verifyPassword(data.password, user?.passwordHash);
   if (
     !user ||
     !id ||
     user.role !== "PHYSIOTHERAPIST" ||
     user.accountStatus !== "PENDING_VERIFICATION" ||
-    !(await verifyPassword(data.password, user.passwordHash))
+    !valid
   ) {
     throw ApiError.unauthorized(
       "INVALID_APPLICATION",
-      "Check the original application email and password.",
+      "Check the original application contact and password.",
     );
   }
   const existing = user.physiotherapist?.licenseNumber;

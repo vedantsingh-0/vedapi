@@ -101,7 +101,7 @@ model User {
   id            String        @id @default(cuid())
   clinicId      String?
   name          String
-  email         String        @unique
+  email         String?       @unique
   phone         String?       @unique
   passwordHash  String
   callDeskOnly  Boolean       @default(false)

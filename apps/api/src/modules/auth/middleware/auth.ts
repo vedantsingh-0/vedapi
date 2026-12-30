@@ -126,6 +126,25 @@ export async function authenticate(
       return;
     }
   }
+  if (payload.role === "PATIENT") {
+    try {
+      const active = await prisma.user.findFirst({
+        where: {
+          id: payload.sub,
+          role: "PATIENT",
+          accountStatus: "ACTIVE",
+          clinicId: payload.clinicId,
+        },
+        select: { id: true },
+      });
+      if (!active)
+        return next(
+          ApiError.forbidden("ACCOUNT_DISABLED", "Account is disabled"),
+        );
+    } catch (error) {
+      return next(error);
+    }
+  }
   req.user = payload;
   next();
 }

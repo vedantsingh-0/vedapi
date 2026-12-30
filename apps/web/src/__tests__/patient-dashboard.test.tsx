@@ -111,7 +111,10 @@ describe("Patient dashboard", () => {
       "/login?mode=register&role=physiotherapist",
       false,
     );
-    expect(application).toContain("Submit for verification");
+    expect(application).toContain("Send SMS code");
+    expect(application).toContain("Use email instead");
+    expect(application).toContain("Mobile number");
+    expect(application).not.toContain('name="email"');
     expect(application).toContain("Professional registration number");
     expect(application).toContain("optional to apply");
     const academic = renderToStaticMarkup(
@@ -127,6 +130,7 @@ describe("Patient dashboard", () => {
     expect(application).toContain("Registration certificate");
     const missing = render("/login?role=physiotherapist&mode=documents", false);
     expect(missing).toContain("Registration certificate");
+    expect(missing).toContain("Submit for verification");
     expect(missing).not.toContain("Confirm password");
     expect(application).not.toContain("Referral code");
     expect(physio).not.toContain("Create a physiotherapist account");

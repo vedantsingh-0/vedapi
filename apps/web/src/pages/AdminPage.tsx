@@ -127,7 +127,7 @@ export default function AdminPage({
           {user ? (
             <>
               <p>
-                You’re signed in as {user.email}. This account does not have{" "}
+                You’re signed in as {user.phone ?? user.email}. This account does not have{" "}
                 {reception ? "receptionist" : "admin"} access.
               </p>
               <button

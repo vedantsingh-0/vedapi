@@ -30,7 +30,7 @@ export interface PhysiotherapistProfile {
   user: {
     id: string;
     name: string;
-    email: string;
+    email: string | null;
     phone: string | null;
     role: string;
     accountStatus: string;

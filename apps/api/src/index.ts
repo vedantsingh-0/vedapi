@@ -1,4 +1,4 @@
-import { emailEnabled } from "./modules/auth/services/email.js";
+import { signupOptions } from "./modules/auth/services/delivery.js";
 import "dotenv/config";
 import express from "express";
 import { stagingAccess, stagingWeb } from "./staging.js";
@@ -25,9 +25,14 @@ import { correlationId } from "./common/middleware/correlation-id.js";
 
 const app = express();
 const staging = process.env.VEDAPI_STAGING === "true";
-if (!emailEnabled() && process.env.NODE_ENV === "production" && !staging)
+const channels = signupOptions();
+if (
+  (!channels.emailVerification || !channels.phoneVerification) &&
+  process.env.NODE_ENV === "production" &&
+  !staging
+)
   throw new Error(
-    "A verified signup email sender is required outside staging.",
+    "Both signup verification channels must be configured outside staging.",
   );
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
@@ -49,7 +54,7 @@ app.use(
     credentials: true,
   }),
 );
-if (!staging) app.use(morgan("dev"));
+if (!staging && process.env.NODE_ENV !== "production") app.use(morgan("dev"));
 app.use(correlationId);
 
 app.get("/api/health", async (_req, res) => {

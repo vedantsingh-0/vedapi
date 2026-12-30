@@ -7,16 +7,16 @@ export interface AuthState {
   loading: boolean;
   error: string | null;
   login: (
-    email: string,
+    contact: string,
     password: string,
     expectedRole?: PortalRole,
   ) => Promise<void>;
   registerPatient: (
     name: string,
-    email: string,
+    contact: string,
     password: string,
     referralCode?: string,
-    emailCode?: string,
+    code?: string,
   ) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;

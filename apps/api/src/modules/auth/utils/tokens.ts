@@ -12,7 +12,7 @@ const REFRESH_TOKEN_HMAC_KEY = process.env.JWT_REFRESH_SECRET!;
 
 export interface AccessTokenPayload {
   sub: string;
-  email: string;
+  email: string | null;
   role: string;
   clinicId: string | null;
 }

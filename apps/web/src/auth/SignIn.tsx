@@ -7,10 +7,12 @@ import {
   EyeOff,
   LockKeyhole,
   Mail,
+  Smartphone,
   UserRound,
   Stethoscope,
   Gift,
 } from "lucide-react";
+import { identity } from "./identity";
 import { documents } from "./documentFiles";
 import { DocumentFields } from "./Documents";
 import { api, ApiError } from "@/api/client";
@@ -20,16 +22,16 @@ import { dashboardFor, signInRole, type PortalRole } from "./roles";
 
 type Props = {
   login: (
-    email: string,
+    contact: string,
     password: string,
     expectedRole?: PortalRole,
   ) => Promise<void>;
   registerPatient: (
     name: string,
-    email: string,
+    contact: string,
     password: string,
     referralCode?: string,
-    emailCode?: string,
+    code?: string,
   ) => Promise<void>;
   demo?: boolean;
   from?: string;
@@ -62,7 +64,39 @@ export function SignIn({
   );
   const [academic, setAcademic] = useState(false);
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [contact, setContact] = useState("");
+  const [byEmail, setByEmail] = useState(demo);
+  const [options, setOptions] = useState<{
+    phoneVerification: boolean;
+    emailVerification: boolean;
+  } | null>(null);
+  const available = byEmail
+    ? options?.emailVerification
+    : options?.phoneVerification;
+  const channel = byEmail ? "email" : "phone";
+  const target = byEmail ? contact.trim().toLowerCase() : contact.trim();
+  useEffect(() => {
+    if (!registering) return;
+    let current = true;
+    setOptions(null);
+    api
+      .get<{ phoneVerification: boolean; emailVerification: boolean }>(
+        "/api/auth/signup-options",
+        false,
+      )
+      .then((result) => {
+        if (current) setOptions(result);
+      })
+      .catch(() => {
+        if (current)
+          setError(
+            "Could not check signup options. Refresh this page to try again.",
+          );
+      });
+    return () => {
+      current = false;
+    };
+  }, [registering]);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [reveal, setReveal] = useState(false);
@@ -76,7 +110,7 @@ export function SignIn({
     setSentTo("");
     setCode("");
     setResendAt(0);
-  }, [email, registering, role]);
+  }, [contact, byEmail, registering, role, uploading]);
   useEffect(() => {
     if (!resendAt) return;
     const timer = setTimeout(
@@ -86,8 +120,11 @@ export function SignIn({
     return () => clearTimeout(timer);
   }, [resendAt]);
   async function send() {
-    const target = email.trim().toLowerCase();
-    await api.post("/api/auth/email-code", { email: target }, false);
+    await api.post(
+      "/api/auth/" + channel + "-code",
+      { [channel]: target },
+      false,
+    );
     setSentTo(target);
     setCode("");
     setResendAt(Date.now() + 60000);
@@ -107,11 +144,24 @@ export function SignIn({
       setBusy(false);
     }
   }
+  const action = busy
+    ? "Please wait…"
+    : registering
+      ? sentTo
+        ? (byEmail ? "Verify email and " : "Verify mobile and ") +
+          (applying ? "submit application" : "create account")
+        : byEmail
+          ? "Send email code"
+          : "Send SMS code"
+      : uploading
+        ? "Submit for verification"
+        : "Sign in";
   const home = demo ? "/login" : "/";
   function choose(next: PortalRole) {
     if (next === role && !registering && !uploading) return;
     setParams({ role: next.toLowerCase() }, { replace: true });
-    setEmail("");
+    setContact("");
+    setByEmail(false);
     setPassword("");
     setConfirm("");
     setReveal(false);
@@ -154,14 +204,8 @@ export function SignIn({
     setBusy(true);
     try {
       if (registering && !sentTo) {
-        const options = await api.get<{ emailVerification: boolean }>(
-          "/api/auth/signup-options",
-          false,
-        );
-        if (options.emailVerification) {
-          await send();
-          return;
-        }
+        if (available) await send();
+        return;
       }
       if (uploading) {
         const form = new FormData(e.currentTarget);
@@ -169,7 +213,7 @@ export function SignIn({
         await api.post(
           "/api/auth/pending-documents",
           {
-            email: email.trim(),
+            ...identity(target),
             password,
             licenseNumber: String(form.get("licenseNumber")).trim(),
             documents: files,
@@ -210,9 +254,8 @@ export function SignIn({
           "/api/auth/register",
           {
             role: "PHYSIOTHERAPIST",
-            emailCode: code || undefined,
+            ...identity(target, code),
             name: name.trim(),
-            email: email.trim(),
             password,
             professional: {
               ...professional,
@@ -234,12 +277,12 @@ export function SignIn({
       } else if (registering)
         await registerPatient(
           name.trim(),
-          email.trim(),
+          target,
           password,
           referral.trim() || undefined,
           code || undefined,
         );
-      else await login(email.trim(), password, role);
+      else await login(target, password, role);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -291,7 +334,7 @@ export function SignIn({
           </h1>
           <p>
             {uploading
-              ? "Use the email and password from your pending application. This does not sign you in."
+              ? "Use the mobile number or email and password from your pending application. This does not sign you in."
               : applying
                 ? "Submit your details for review. Sign-in requires professional approval."
                 : registering
@@ -405,35 +448,76 @@ export function SignIn({
                     change={setAcademic}
                   />
                 )}
-                <label htmlFor="email">
-                  Email address
+                <div className="vd-contact">
+                  <div className="vd-contact-row">
+                    <label htmlFor={channel}>
+                      {byEmail ? "Email address" : "Mobile number"}
+                    </label>
+                    {!demo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setByEmail(!byEmail);
+                          setContact("");
+                          setError("");
+                        }}
+                      >
+                        {byEmail ? "Use mobile" : "Use email instead"}
+                      </button>
+                    )}
+                  </div>
                   <span className="vd-input">
-                    <Mail />
+                    {byEmail ? <Mail /> : <Smartphone />}
                     <input
-                      id="email"
-                      name="email"
-                      type="email"
-                      autoComplete="username"
+                      key={channel}
+                      id={channel}
+                      name={channel}
+                      type={byEmail ? "email" : "tel"}
+                      inputMode={byEmail ? "email" : "tel"}
+                      autoComplete={
+                        registering ? (byEmail ? "email" : "tel") : "username"
+                      }
+                      pattern={
+                        byEmail
+                          ? undefined
+                          : String.raw`(?:\+?91[ \-]?|0)?[6-9](?:[ \-]?[0-9]){9}`
+                      }
+                      title={
+                        byEmail
+                          ? undefined
+                          : "Enter a 10-digit Indian mobile number, with or without +91."
+                      }
+                      maxLength={byEmail ? 254 : 24}
                       required
-                      placeholder="you@example.com"
+                      placeholder={
+                        byEmail ? "you@example.com" : "10-digit mobile number"
+                      }
                       value={
                         demo
                           ? patient
                             ? "meera@example.test"
                             : "ananya@example.test"
-                          : email
+                          : contact
                       }
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => setContact(e.target.value)}
                     />
                   </span>
-                </label>
+                  {registering && options && !available && (
+                    <p role="status" className="vd-field-help">
+                      {options.phoneVerification || options.emailVerification
+                        ? (byEmail ? "Email" : "SMS") +
+                          " verification is unavailable. Choose the other option."
+                        : "New signups are paused until verification is connected. Existing users can sign in."}
+                    </p>
+                  )}
+                </div>
                 {registering && sentTo && (
                   <div className="vd-code">
-                    <label htmlFor="emailCode">
-                      Email verification code
+                    <label htmlFor={channel + "Code"}>
+                      {byEmail ? "Email" : "SMS"} verification code
                       <span className="vd-input">
                         <input
-                          id="emailCode"
+                          id={channel + "Code"}
                           required
                           autoComplete="one-time-code"
                           inputMode="numeric"
@@ -448,7 +532,8 @@ export function SignIn({
                       </span>
                     </label>
                     <p role="status">
-                      Check {sentTo} for your code. It expires in 10 minutes.
+                      Check {byEmail ? "your email" : "your SMS"} at {sentTo}{" "}
+                      for the code. It expires in 10 minutes.
                     </p>
                     <button
                       type="button"
@@ -540,17 +625,12 @@ export function SignIn({
                   <ArrowRight />
                 </Link>
               ) : (
-                <button type="submit" className="primary" disabled={busy}>
-                  {busy
-                    ? "Please wait…"
-                    : registering && sentTo
-                      ? "Verify email and " +
-                        (applying ? "submit application" : "create account")
-                      : applying || uploading
-                        ? "Submit for verification"
-                        : registering
-                          ? "Create patient account"
-                          : "Sign in"}
+                <button
+                  type="submit"
+                  className="primary"
+                  disabled={busy || (registering && !available)}
+                >
+                  {action}
                   <ArrowRight />
                 </button>
               )}

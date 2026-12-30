@@ -64,7 +64,7 @@ let unrelatedPatientId = "";
 let linkedPatientId = "";
 let tokens: Tokens;
 
-function tok(sub: string, role: string, clinicId: string | null, mail: string): string {
+function tok(sub: string, role: string, clinicId: string | null, mail: string | null): string {
   return generateAccessToken({ sub, email: mail, role, clinicId });
 }
 

@@ -4,7 +4,7 @@ export type Applicant = {
   displayName: string;
   user: {
     name: string;
-    email: string;
+    email: string | null;
     phone: string | null;
     accountStatus: string;
   };

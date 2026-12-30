@@ -8,6 +8,22 @@ import request from "supertest";
 import app from "../../src/index.js";
 import { generateAccessToken } from "../../src/modules/auth/utils/tokens.js";
 
+// Exercise the full registration transaction with a local-only delivery fixture.
+import { sendCode } from "../../src/modules/auth/services/verification.js";
+import * as delivery from "../../src/modules/auth/services/delivery.js";
+process.env.VEDAPI_EMAIL_OTP_SECRET = randomUUID();
+const localCodes = new Map<string, string>();
+process.env.VEDAPI_EMAIL_FROM = "fixture@example.test";
+process.env.RESEND_API_KEY = "fixture-only";
+vi.spyOn(delivery, "deliver").mockImplementation(
+  async (_channel, target, code) => {
+    localCodes.set(target, code);
+  },
+);
+async function codeFor(email: string) {
+  if (!localCodes.has(email)) await sendCode("email", email);
+  return localCodes.get(email)!;
+}
 const db = new PrismaClient();
 const run = randomUUID();
 const users: string[] = [];
@@ -156,6 +172,7 @@ afterAll(async () => {
   await db.patient.deleteMany({ where: { userId: { in: users } } });
   await db.user.deleteMany({ where: { id: { in: users } } });
   if (serviceId) await db.service.delete({ where: { id: serviceId } });
+  await db.emailChallenge.deleteMany();
   await db.$disconnect();
 });
 describe("Therapist availability", () => {
@@ -240,7 +257,10 @@ describe("Patient home visit flow", () => {
         documents: { registration: { ...registration, mime: "image/png" } },
       },
     }).expect(400);
-    const signup = await register(applicant).expect(201);
+    const signup = await register({
+      ...applicant,
+      emailCode: await codeFor(applicant.email),
+    }).expect(201);
     const user = signup.body.user;
     users.push(user.id);
     expect(user.accountStatus).toBe("PENDING_VERIFICATION");
@@ -414,11 +434,13 @@ describe("Patient home visit flow", () => {
       rollNumber: "BPT-TEST-002",
       documents: { qualification: doc },
     };
+    const emailCode = await codeFor(credentials.email);
     const apply = (data: object) =>
       request(app)
         .post("/api/auth/register")
         .send({
           ...credentials,
+          emailCode,
           name: "Graduate",
           role: "PHYSIOTHERAPIST",
           professional: data,
@@ -520,6 +542,7 @@ describe("Patient home visit flow", () => {
       .post("/api/auth/register")
       .send({
         ...credentials,
+        emailCode: await codeFor(credentials.email),
         name: "Roll Only",
         role: "PHYSIOTHERAPIST",
         professional: {
@@ -664,7 +687,12 @@ describe("Patient home visit flow", () => {
     };
     const patientLogin = await request(app)
       .post("/api/auth/register")
-      .send({ ...care, name: "Care login", role: "PATIENT" })
+      .send({
+        ...care,
+        emailCode: await codeFor(care.email),
+        name: "Care login",
+        role: "PATIENT",
+      })
       .expect(201);
     users.push(patientLogin.body.user.id);
     await request(app).post("/api/auth/staff/login").send(care).expect(401);
@@ -895,6 +923,7 @@ describe("Patient home visit flow", () => {
       .send({
         name: "Session Test",
         email: run + "session@example.test",
+        emailCode: await codeFor(run + "session@example.test"),
         password: randomUUID(),
         role: "PATIENT",
       })
@@ -931,6 +960,7 @@ describe("Patient home visit flow", () => {
       .send({
         name: "New Patient",
         email: run + "new@example.test",
+        emailCode: await codeFor(run + "new@example.test"),
         password,
         role: "PATIENT",
       });
@@ -1379,6 +1409,7 @@ describe("Free intro calls and referrals", () => {
     const signup = {
       name: "Referred Patient",
       email: run + "refer@example.test",
+      emailCode: await codeFor(run + "refer@example.test"),
       role: "PATIENT",
       password: randomUUID(),
     };

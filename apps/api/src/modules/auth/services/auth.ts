@@ -3,7 +3,7 @@ import {
   sealAcademicRoll,
 } from "../../physiotherapist/documents.js";
 import type { User, Prisma } from "@prisma/client";
-import { checkCode, consumeCode } from "./email.js";
+import { checkCode, consumeCode } from "./verification.js";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../../db.js";
 import type { AccessTokenPayload } from "../utils/tokens.js";
@@ -26,7 +26,8 @@ export interface AuthTokens {
 
 export interface UserWithProfile {
   id: string;
-  email: string;
+  email: string | null;
+  phone: string | null;
   name: string;
   role: string;
   clinicId: string | null;
@@ -39,9 +40,9 @@ export interface UserWithProfile {
   } | null;
 }
 
-async function findUserByEmail(email: string) {
+async function findAccount({ email, phone }: LoginInput) {
   return prisma.user.findUnique({
-    where: { email },
+    where: phone ? { phone, phoneVerified: { not: null } } : { email },
     include: {
       patient: { select: { id: true } },
       physiotherapist: {
@@ -64,11 +65,15 @@ export async function register(
   const { name, email, phone, password, role: inputRole, clinicId } = input;
   const role = inputRole as string;
 
-  const proof = await checkCode(email, input.emailCode);
-  const existingUser = await prisma.user.findFirst({
-    where: { email: { equals: email, mode: "insensitive" } },
-    select: { id: true },
-  });
+  const proof = phone
+    ? await checkCode("phone", phone, input.phoneCode)
+    : await checkCode("email", email!, input.emailCode);
+  const existingUser =
+    email &&
+    (await prisma.user.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
+      select: { id: true },
+    }));
   if (existingUser) {
     throw ApiError.conflict("EMAIL_EXISTS", "Email already registered");
   }
@@ -135,10 +140,11 @@ export async function register(
   const profileId = "c" + randomUUID().replace(/-/g, "");
   // Create the account, profile, and referral together or not at all.
   const user = await prisma.$transaction(async (tx) => {
-    if (proof) await consumeCode(tx, proof);
+    await consumeCode(tx, proof);
     return tx.user.create({
       data: {
-        emailVerified: proof ? new Date() : null,
+        emailVerified: email ? new Date() : null,
+        phoneVerified: phone ? new Date() : null,
         name,
         email,
         phone,
@@ -210,6 +216,7 @@ export async function register(
     user: {
       id: user.id,
       email: user.email,
+      phone: user.phone,
       name: user.name,
       role: user.role,
       clinicId: user.clinicId,
@@ -233,25 +240,17 @@ export async function login(
   ipAddress?: string,
   staff = false,
 ): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
-  const { email, password } = input;
-
-  const user =
-    (await findUserByEmail(email)) ??
-    (email !== email.toLowerCase()
-      ? await findUserByEmail(email.toLowerCase())
-      : null);
-  if (!user) {
+  const user = await findAccount(input);
+  const isValid = await verifyPassword(input.password, user?.passwordHash);
+  if (
+    !user ||
+    !isValid ||
+    !portalMatches(user.role, staff) ||
+    (staff && input.phone)
+  ) {
     throw ApiError.unauthorized(
       "INVALID_CREDENTIALS",
-      "Invalid email or password",
-    );
-  }
-
-  const isValid = await verifyPassword(password, user.passwordHash);
-  if (!isValid || !portalMatches(user.role, staff)) {
-    throw ApiError.unauthorized(
-      "INVALID_CREDENTIALS",
-      "Invalid email or password",
+      "Check your sign-in details and password.",
     );
   }
 
@@ -269,6 +268,7 @@ export async function login(
 
   if (
     user.accountStatus === "INACTIVE" ||
+    (user.role === "PATIENT" && user.accountStatus !== "ACTIVE") ||
     (["PLATFORM_ADMIN", "RECEPTIONIST"].includes(user.role) &&
       user.accountStatus !== "ACTIVE")
   ) {
@@ -311,6 +311,7 @@ export async function login(
     user: {
       id: user.id,
       email: user.email,
+      phone: user.phone,
       name: user.name,
       role: user.role,
       clinicId: user.clinicId,
@@ -323,14 +324,14 @@ export async function login(
 }
 
 async function generateTokens(
-  user: Pick<User, "id" | "email" | "role" | "clinicId">,
+  user: Pick<User, "id" | "role" | "clinicId">,
   userAgent?: string,
   ipAddress?: string,
   db: Prisma.TransactionClient = prisma,
 ): Promise<AuthTokens> {
   const accessTokenPayload: AccessTokenPayload = {
     sub: user.id,
-    email: user.email,
+    email: null,
     role: user.role,
     clinicId: user.clinicId,
   };
@@ -398,6 +399,7 @@ export async function refresh(
   if (
     user.accountStatus === "SUSPENDED" ||
     user.accountStatus === "INACTIVE" ||
+    (user.role === "PATIENT" && user.accountStatus !== "ACTIVE") ||
     (["PLATFORM_ADMIN", "RECEPTIONIST"].includes(user.role) &&
       user.accountStatus !== "ACTIVE")
   ) {
@@ -460,6 +462,7 @@ export async function getCurrentUser(
   return {
     id: user.id,
     email: user.email,
+    phone: user.phone,
     name: user.name,
     role: user.role,
     clinicId: user.clinicId,

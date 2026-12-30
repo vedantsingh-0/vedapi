@@ -8,7 +8,7 @@ import {
   getCurrentUser,
 } from "../services/auth.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import { registerSchema } from "../schemas/auth.js";
+import { loginSchema, registerSchema } from "../schemas/auth.js";
 
 export async function registerController(
   req: Request,
@@ -21,12 +21,10 @@ export async function registerController(
     const input = registerSchema.shape.body.parse(req.body);
     const result = await register(input, userAgent, ipAddress);
     if (!result.tokens) {
-      res
-        .status(201)
-        .json({
-          message: "Application submitted for verification",
-          user: result.user,
-        });
+      res.status(201).json({
+        message: "Application submitted for verification",
+        user: result.user,
+      });
       return;
     }
 
@@ -50,7 +48,7 @@ export async function loginController(
     const userAgent = req.headers["user-agent"];
     const ipAddress = req.ip || req.socket.remoteAddress;
     const result = await login(
-      req.body,
+      loginSchema.shape.body.parse(req.body),
       userAgent,
       ipAddress,
       req.path === "/staff/login",

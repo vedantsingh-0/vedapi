@@ -1011,7 +1011,7 @@ export async function getMyHomeVisits(
       physiotherapist: {
         id: string;
         displayName: string;
-        user: { id: string; name: string; email: string; phone: string | null };
+        user: { id: string; name: string; email: string | null; phone: string | null };
       };
       patientAddress: {
         id: string;
@@ -1158,7 +1158,7 @@ export async function getMyHomeVisitById(
     physiotherapist: {
       id: string;
       displayName: string;
-      user: { id: string; name: string; email: string; phone: string | null };
+      user: { id: string; name: string; email: string | null; phone: string | null };
     };
     patientAddress: {
       id: string;

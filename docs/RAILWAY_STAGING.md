@@ -1,5 +1,7 @@
 # Vedapi staging — test accounts only
 
+For mobile-first signup, follow [Verified signup](VERIFIED_SIGNUP.md) before switching revisions. Without a delivery provider, existing users can sign in but new signups are paused.
+
 The demo site is independent and uses in-memory fixtures. This branch serves the real React app and Express API on one Railway service. Use a dedicated staging database with fictional records only. Do not run scripts/vedapi-local.sh or local-therapist.mjs on Railway or Supabase.
 
 1. On a fresh staging Supabase project, keep the Data API disabled, use TLS for the PostgreSQL connection, and turn off public Realtime access. Confirm the project identity, then follow REALTIME_SETUP.md section 2. Run the migrations once with a trusted migration role, not at every app restart. For a non-empty database, stop and check backups and history first. Do not enable Broadcast yet.

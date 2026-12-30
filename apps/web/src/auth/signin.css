@@ -360,3 +360,28 @@
   letter-spacing: 0.14em;
   font-variant-numeric: tabular-nums;
 }
+.vd-contact {
+  display: grid;
+  gap: 0.42rem;
+  min-width: 0;
+}
+.vd-contact-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.vd-contact-row button {
+  font-size: 0.9rem;
+  color: #095e4e;
+  font-weight: 650;
+  min-height: 2.4rem;
+}
+.vd-contact-row button:hover {
+  text-decoration: underline;
+}
+.vd-box .primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.66;
+}

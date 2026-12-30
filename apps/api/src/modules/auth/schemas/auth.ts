@@ -1,16 +1,20 @@
 import { documentsSchema } from "../../physiotherapist/documents.js";
+import { contactFields, hasContact, passwordInput } from "./contact.js";
 import { z } from "zod";
 
 export const registerSchema = z.object({
   body: z
     .object({
       name: z.string().trim().min(2).max(100),
-      email: z.string().trim().max(254).email().toLowerCase(),
+      ...contactFields,
       emailCode: z
         .string()
         .regex(/^\d{6}$/)
         .optional(),
-      phone: z.string().min(10).max(15).optional(),
+      phoneCode: z
+        .string()
+        .regex(/^\d{6}$/)
+        .optional(),
       password: z
         .string()
         .min(8)
@@ -53,6 +57,10 @@ export const registerSchema = z.object({
         .optional(),
     })
     .strict()
+    .refine(hasContact, {
+      message: "Choose either a mobile number or an email address.",
+    })
+    .refine((body) => (body.phone ? !body.emailCode : !body.phoneCode))
     .refine(
       (body) =>
         body.role === "PHYSIOTHERAPIST"
@@ -66,11 +74,14 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  body: z.object({
-    email: z.string().email(),
-    password: z.string().min(1),
-    expectedRole: z.enum(["PATIENT", "PHYSIOTHERAPIST"]).optional(),
-  }),
+  body: z
+    .object({
+      ...contactFields,
+      password: passwordInput,
+      expectedRole: z.enum(["PATIENT", "PHYSIOTHERAPIST"]).optional(),
+    })
+    .strict()
+    .refine(hasContact),
 });
 
 export const refreshSchema = z.object({

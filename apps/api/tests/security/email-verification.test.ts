@@ -65,7 +65,12 @@ it("requires a one-use code at signup but never on later sign-ins", async () => 
   expect(
     (await prisma.user.findUniqueOrThrow({ where: { email } })).emailVerified,
   ).toBeInstanceOf(Date);
-  expect(await prisma.emailChallenge.count()).toBe(0);
+  expect(
+    await prisma.emailChallenge.count({
+      where: { expiresAt: { gt: new Date() } },
+    }),
+  ).toBe(0);
+  await post("email-code", { email }).expect(400);
   await post("register", { ...body, emailCode }).expect(400);
   await post("login", { email: email.toUpperCase(), password }).expect(200);
   expect(fetch).toHaveBeenCalledTimes(1);

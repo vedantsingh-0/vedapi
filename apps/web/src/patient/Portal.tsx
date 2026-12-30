@@ -464,8 +464,8 @@ export function PatientPortal({
                   </div>
                 </div>
                 <dl>
-                  <dt>Email address</dt>
-                  <dd>{user.email}</dd>
+                  <dt>{user.phone ? "Mobile number" : "Email address"}</dt>
+                  <dd>{user.phone ?? user.email}</dd>
                 </dl>
                 <button className="ws-link" onClick={() => go("addresses")}>
                   <MapPin />
