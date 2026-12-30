@@ -4,6 +4,9 @@ import { MemoryRouter } from "react-router-dom";
 import { AuthContext } from "@/auth/useAuth";
 import type { AuthUser } from "@/auth/context";
 import AdminPage from "@/pages/AdminPage";
+import { BookingItem } from "@/admin/Operations";
+import { DaySummary } from "@/admin/Slots";
+import type { Booking, Day } from "@/admin/schedule";
 import { Application } from "@/admin/Application";
 import type { Applicant } from "@/admin/model";
 import { Profile } from "@/workspace/Directory";
@@ -34,9 +37,9 @@ const profile: Applicant = {
   updatedAt: "2026-04-16T00:00:00.000Z",
   _count: { services: 0, serviceAreas: 0, availabilitySlots: 0 },
 };
-const render = (current: AuthUser | null) =>
+const render = (current: AuthUser | null, url = "/admin") =>
   renderToStaticMarkup(
-    <MemoryRouter initialEntries={["/admin"]}>
+    <MemoryRouter initialEntries={[url]}>
       <AuthContext.Provider
         value={{
           user: current,
@@ -71,10 +74,12 @@ it("shows the professional number, while withholding the internal ID until appro
   expect(pending).toContain("I checked the qualification");
   expect(pending).toContain("disabled");
   const approved = renderToStaticMarkup(
-    <Application
-      profile={{ ...profile, verificationStatus: "VERIFIED" }}
-      done={vi.fn()}
-    />,
+    <MemoryRouter>
+      <Application
+        profile={{ ...profile, verificationStatus: "VERIFIED" }}
+        done={vi.fn()}
+      />
+    </MemoryRouter>,
   );
   expect(approved).toContain("VDP-clinician");
   expect(approved).toContain("Home visits also need a service area");
@@ -94,4 +99,60 @@ it("shows the professional number, while withholding the internal ID until appro
   );
   expect(own).toContain("VDP-clinician");
   expect(own).toContain("PRO-456");
+});
+
+it("provides a date and status filter and a separate slot picker for admins", () => {
+  const list = render(user, "/admin?view=bookings");
+  expect(list).toContain("All statuses");
+  expect(list).toContain("All times in IST");
+  const slots = render(user, "/admin?view=slots");
+  expect(slots).toContain("Home · 45 min");
+  expect(slots).toContain("Clinic · 30 min");
+  expect(slots).toContain("Choose a physiotherapist");
+  expect(
+    render({ ...user, role: "PATIENT" }, "/admin?view=bookings"),
+  ).not.toContain("All statuses");
+});
+it("shows the booking and date in IST and links to the right clinician's open slots", () => {
+  const visit: Booking = {
+    id: "test-visit",
+    scheduledStart: "2026-12-31T04:30:00Z",
+    scheduledEnd: "2026-12-31T05:15:00Z",
+    status: "ACCEPTED",
+    visitType: "HOME_VISIT",
+    durationMinutes: 45,
+    createdAt: "2026-12-30T05:00:00Z",
+    physiotherapist: { id: "test-provider", displayName: "Test provider" },
+    service: { name: "Test treatment", visitType: "HOME_VISIT" },
+    homeVisit: { status: "ACCEPTED" },
+    statusHistory: [
+      { toStatus: "ACCEPTED", createdAt: "2026-12-30T05:00:00Z" },
+    ],
+  };
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <BookingItem item={visit} />
+    </MemoryRouter>,
+  );
+  expect(html).toContain("10:00");
+  expect(html).toContain("10:45");
+  expect(html).toContain("date=2026-12-31");
+  expect(html).toContain("provider=test-provider");
+  expect(html).toContain("Status history");
+  const data: Day = {
+    provider: visit.physiotherapist,
+    date: "2026-12-31",
+    hours: [{ startTime: "09:00", endTime: "18:00" }],
+    reserved: [visit],
+    blocks: [],
+    home: ["11:00"],
+    clinic: ["11:15"],
+    ready: { home: true, clinic: true },
+    services: [visit.service],
+    areas: [],
+  };
+  const slots = renderToStaticMarkup(<DaySummary data={data} home={true} />);
+  expect(slots).toContain("11:00 AM");
+  expect(slots).not.toContain("11:15 AM");
+  expect(slots).toContain("Unavailable");
 });

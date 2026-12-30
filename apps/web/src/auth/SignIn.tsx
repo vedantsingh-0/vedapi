@@ -296,12 +296,18 @@ export function SignIn({
                       <span className="vd-input">
                         <input
                           name="licenseNumber"
+                          aria-describedby="registration-help"
+                          placeholder="As shown on your certificate"
                           required
                           minLength={3}
                           maxLength={100}
                           autoComplete="off"
                         />
                       </span>
+                      <small id="registration-help" className="vd-field-help">
+                        Use your professional registration certificate, not your
+                        college roll number or Vedapi ID.
+                      </small>
                     </label>
                   </>
                 )}

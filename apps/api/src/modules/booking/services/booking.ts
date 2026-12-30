@@ -1,3 +1,4 @@
+import { occupiedStatuses } from "./occupied.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
@@ -298,7 +299,7 @@ async function checkBookingConflict(
     where: {
       physiotherapistId,
       status: {
-        in: ["REQUESTED", "ACCEPTED", "CONFIRMED", "RESCHEDULED"],
+        in: occupiedStatuses,
       },
       scheduledStart: { lt: scheduledEnd },
       scheduledEnd: { gt: scheduledStart },
@@ -504,7 +505,7 @@ export async function createBooking(
       where: {
         physiotherapistId: physiotherapist.id,
         status: {
-          in: ["REQUESTED", "ACCEPTED", "CONFIRMED", "RESCHEDULED"],
+          in: occupiedStatuses,
         },
         scheduledStart: { lt: scheduledEnd },
         scheduledEnd: { gt: scheduledStart },

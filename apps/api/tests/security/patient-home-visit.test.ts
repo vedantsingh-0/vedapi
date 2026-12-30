@@ -270,6 +270,73 @@ describe("Patient home visit flow", () => {
     await request(app).patch("/api/physiotherapists/" + profile.id + "/verification")
       .set("Authorization", auth(admin.token)).send({ verificationStatus: "VERIFIED" }).expect(400);
   });
+  it("keeps schedule information read-only and denies non-admins", async () => {
+    const admin = await person("PLATFORM_ADMIN", "scheduleViewer");
+    for (const route of ["bookings", "slots", "providers", "calls", "treatments"]) {
+      const path = "/api/admin/" + route;
+      await request(app).get(path).expect(401);
+      await request(app).get(path).set("Authorization", auth(patient)).expect(403);
+      await request(app).get(path).set("Authorization", auth(therapist)).expect(403);
+      await request(app).post(path).set("Authorization", auth(admin.token)).expect(404);
+    }
+    await request(app).get("/api/admin/bookings?patientId=" + patientId)
+      .set("Authorization", auth(admin.token)).expect(400);
+    await request(app).get("/api/admin/slots").query({ provider, date: "2026-02-30" })
+      .set("Authorization", auth(admin.token)).expect(400);
+    const list = await request(app).get("/api/admin/providers?name=one").set("Authorization", auth(admin.token)).expect(200);
+    expect(list.body.items).toContainEqual({ id: provider, displayName: "one" });
+    const catalog = await request(app).get("/api/admin/treatments").set("Authorization", auth(admin.token)).expect(200);
+    expect(catalog.body.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: serviceId, _count: { physiotherapists: 2 } }),
+    ]));
+    const call = await db.introCall.create({ data: { patientId, serviceId,
+      physiotherapistId: provider, preferredAt: new Date(start), phone: "9999900012" } });
+    try {
+      const result = await request(app).get("/api/admin/calls").set("Authorization", auth(admin.token)).expect(200);
+      const row = result.body.items.find((item: { id: string }) => item.id === call.id);
+      expect(row).toBeDefined();
+      expect(row).not.toHaveProperty("patient");
+      expect(row).not.toHaveProperty("phone");
+    } finally {
+      await db.introCall.delete({ where: { id: call.id } });
+    }
+  });
+  it("calculates Indian working hours, partial leave and booked time without leaking patient data", async () => {
+    const admin = await person("PLATFORM_ADMIN", "slotViewer");
+    const get = (path: string, who = provider) => request(app).get("/api/admin/" + path)
+      .query({ provider: who, date: day }).set("Authorization", auth(admin.token)).expect(200);
+    const leave = await get("slots", otherProvider);
+    expect(leave.body.home).toEqual([]);
+    expect(leave.body.blocks).toEqual([{ startTime: null, endTime: null }]);
+    const booking = await db.booking.create({ data: {
+      patientId, serviceId, physiotherapistId: provider, visitType: "HOME_VISIT",
+      patientAddressId: addressId, scheduledStart: new Date(day+"T10:00:00+05:30"),
+      scheduledEnd: new Date(day+"T10:45:00+05:30"), durationMinutes: 45, status: "ACCEPTED",
+      patientNotes: "private note", bookingNotes: "private booking note",
+      statusHistory: { create: { toStatus: "ACCEPTED", note: "private history" } },
+    } });
+    const pause = await db.availabilityException.create({ data: { physiotherapistId: provider,
+      type: "BLOCKED", date: new Date(date), startTime: "11:15", endTime: "11:30", reason: "private reason" } });
+    try {
+      const visits = await get("bookings");
+      expect(visits.headers["cache-control"]).toContain("no-store");
+      expect(visits.body.items).toHaveLength(1);
+      expect(visits.body.items[0]).toMatchObject({ id: booking.id, status: "ACCEPTED" });
+      const hours = await get("slots");
+      expect(hours.body.home).toEqual(["09:00", "09:15"]);
+      expect(hours.body.clinic).toEqual([]);
+      expect(hours.body.reserved).toHaveLength(1);
+      const json = JSON.stringify([visits.body, hours.body]);
+      for (const value of ["private", patientId, addressId, "patientNotes", "patientAddress", "sessionNotes", "bookingNotes", "latitude", "phone"]) {
+        expect(json).not.toContain(value);
+      }
+      await db.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED" } });
+      expect((await get("slots")).body.home).toContain("10:00");
+    } finally {
+      await db.availabilityException.delete({ where: { id: pause.id } });
+      await db.booking.delete({ where: { id: booking.id } });
+    }
+  });
   it("restores a patient session once and rejects old and logged-out refresh tokens", async () => {
     const signup = await request(app)
       .post("/api/auth/register")

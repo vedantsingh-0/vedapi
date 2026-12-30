@@ -419,19 +419,9 @@ function getDayOfWeek(date: Date): "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDA
   return days[date.getUTCDay()];
 }
 
-export async function checkAvailability(
-  query: CheckAvailabilityQuery, physiotherapistId?: string
-): Promise<CheckAvailabilityResult> {
-  const requestDate = calendarDate(query.date);
+export async function workingDay(date: string, physiotherapistId?: string) {
+  const requestDate = calendarDate(date);
   const dayOfWeek = getDayOfWeek(requestDate);
-
-  const startMinutes = parseTimeToMinutes(query.startTime);
-  const endMinutes = startMinutes + query.durationMinutes;
-
-  if (endMinutes > 24 * 60) {
-    throw ApiError.badRequest("INVALID_DURATION", "Duration extends past midnight");
-  }
-
   const slots = await prisma.availabilitySlot.findMany({
     where: {
       dayOfWeek,
@@ -463,22 +453,36 @@ export async function checkAvailability(
     type: e.type,
   }));
 
-  const matchingSlots = slotOutputs.filter((slot) => {
-    const slotStart = parseTimeToMinutes(slot.startTime);
-    const slotEnd = parseTimeToMinutes(slot.endTime);
-    return slotStart <= startMinutes && slotEnd >= endMinutes;
-  });
+  return { slots: slotOutputs, exceptions: exceptionOutputs };
+}
 
-  const blocked = new Set(exceptionOutputs.filter((exc) => {
-    const excStart = exc.startTime ? parseTimeToMinutes(exc.startTime) : 0;
-    const excEnd = exc.endTime ? parseTimeToMinutes(exc.endTime) : 24 * 60;
-    return isTimeOverlap(startMinutes, endMinutes, excStart, excEnd);
-  }).map(exc => exc.physiotherapistId));
-  const availableSlots = matchingSlots.filter(slot => !blocked.has(slot.physiotherapistId));
+function blocksTime(start: number, end: number, exc: Pick<AvailabilityExceptionOutput, "startTime" | "endTime">) {
+  return isTimeOverlap(start, end, exc.startTime ? parseTimeToMinutes(exc.startTime) : 0,
+    exc.endTime ? parseTimeToMinutes(exc.endTime) : 24 * 60);
+}
 
-  return {
-    available: availableSlots.length > 0,
-    slots: availableSlots,
-    exceptions: exceptionOutputs,
-  };
+export function fitsWorkingHours(
+  start: number, end: number,
+  slots: Pick<AvailabilitySlotOutput, "startTime" | "endTime">[],
+  exceptions: Pick<AvailabilityExceptionOutput, "startTime" | "endTime">[],
+) {
+  return slots.some(slot =>
+    parseTimeToMinutes(slot.startTime) <= start && parseTimeToMinutes(slot.endTime) >= end
+  ) && !exceptions.some(exc => blocksTime(start, end, exc));
+}
+
+export async function checkAvailability(
+  query: CheckAvailabilityQuery, physiotherapistId?: string
+): Promise<CheckAvailabilityResult> {
+  const startMinutes = parseTimeToMinutes(query.startTime);
+  const endMinutes = startMinutes + query.durationMinutes;
+  if (endMinutes > 24 * 60) {
+    throw ApiError.badRequest("INVALID_DURATION", "Duration extends past midnight");
+  }
+  const {slots, exceptions} = await workingDay(query.date, physiotherapistId);
+  const blocked = new Set(exceptions.filter(exc => blocksTime(startMinutes, endMinutes, exc)).map(exc => exc.physiotherapistId));
+  const availableSlots = slots.filter(slot =>
+    !blocked.has(slot.physiotherapistId) && fitsWorkingHours(startMinutes, endMinutes, [slot], [])
+  );
+  return { available: availableSlots.length > 0, slots: availableSlots, exceptions };
 }

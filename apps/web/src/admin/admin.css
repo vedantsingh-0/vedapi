@@ -246,3 +246,218 @@
     gap: 0.6rem;
   }
 }
+.ad-metrics button {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  min-width: 0;
+  padding: 1rem 1.25rem;
+  text-align: left;
+}
+.ad-metrics span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  color: var(--muted);
+  font-size: 0.94rem;
+  font-weight: 500;
+}
+.ad-metrics strong {
+  display: block;
+  font: 760 1.8rem var(--heading);
+  margin-top: 0.28rem;
+}
+.ad-metrics button:hover,
+.ad-metrics button[aria-pressed="true"] {
+  border-color: #70b29b;
+  background: #effaf4;
+}
+.ad-nav {
+  display: flex;
+  gap: 1.4rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.35rem;
+  border-bottom: 1px solid var(--line);
+}
+.ad-nav button {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-block: 0.6rem;
+  color: var(--muted);
+  border-bottom: 3px solid transparent;
+}
+.ad-nav button[aria-pressed="true"] {
+  border-color: var(--green);
+  color: var(--green);
+}
+.ad-filters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 1rem 0 1.4rem;
+}
+.ad-filters label {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  min-width: 0;
+  max-width: 100%;
+}
+.ad-filters input,
+.ad-filters select {
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.7rem;
+  border: 1px solid #c7d7ce;
+  background: #fff;
+  font-weight: 400;
+  min-height: 2.8rem;
+  max-width: min(24rem, 90vw);
+}
+.ad-filters > button {
+  color: var(--green);
+  min-height: 2.8rem;
+}
+.ad-entries {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+.ad-entry {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  min-width: 0;
+}
+.ad-entry summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto auto;
+  align-items: center;
+  gap: 1.2rem;
+  list-style: none;
+  padding: 1.1rem 1.3rem;
+  cursor: pointer;
+}
+.ad-entry summary::-webkit-details-marker {
+  display: none;
+}
+.ad-entry[open] summary svg {
+  transform: rotate(180deg);
+}
+.ad-entry summary:hover {
+  color: var(--green);
+}
+.ad-entry small {
+  display: block;
+}
+.ad-state {
+  padding: 0.2rem 0.75rem;
+  border-radius: 1rem;
+  background: #e6f5ee;
+  color: #11513e;
+  font-size: 0.88rem;
+  font-weight: 600;
+  justify-self: start;
+}
+.ad-entry-body,
+.ad-other {
+  padding: 1.15rem 1.3rem;
+}
+.ad-entry-body {
+  border-top: 1px solid var(--line);
+}
+.ad-entry-body dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: 1rem;
+}
+.ad-history {
+  margin-top: 1rem;
+}
+.ad-history h3,
+.ad-day h3 {
+  font-size: 1.12rem;
+}
+.ad-history ul,
+.ad-services ul {
+  font-size: 0.94rem;
+  color: var(--muted);
+  margin-top: 0.5rem;
+}
+.ad-times-link {
+  margin: 1rem 0 0;
+}
+.ad-day {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 1rem;
+  align-items: start;
+}
+.ad-day h3:not(:first-child) {
+  margin-top: 1.45rem;
+}
+.ad-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin: 1rem 0;
+}
+.ad-times li {
+  background: #edf7f1;
+  color: #0a5941;
+  border: 1px solid #c9e3d7;
+  font-size: 0.95rem;
+  font-weight: 600;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.55rem;
+}
+.ad-services {
+  margin-top: 1rem;
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+.ad-services summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--green);
+}
+@media (max-width: 720px) {
+  .ad-nav {
+    gap: 0.6rem 1rem;
+    font-size: 0.94rem;
+  }
+  .ad-metrics button,
+  .ad-metrics > div {
+    padding: 0.85rem;
+  }
+  .ad-metrics span {
+    font-size: 0.9rem;
+  }
+  .ad-metrics svg {
+    flex: none;
+  }
+  .ad-entries summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+  }
+  .ad-entry summary div {
+    grid-column: 1/-1;
+  }
+  .ad-entry summary svg {
+    justify-self: end;
+  }
+  .ad-day {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ad-filters label {
+    width: 100%;
+  }
+  .ad-filters select,
+  .ad-filters input {
+    width: 100%;
+    max-width: 100%;
+  }
+}

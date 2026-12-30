@@ -1,3 +1,4 @@
+import { occupiedStatuses } from "../../booking/services/occupied.js";
 import { requireHomeVisitZone } from "./coverage.js";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
@@ -227,7 +228,7 @@ export async function checkPhysiotherapistEligibility(
   const conflictingBooking = await prisma.booking.findFirst({
     where: {
       physiotherapistId,
-      status: { in: ["REQUESTED", "ACCEPTED", "CONFIRMED", "RESCHEDULED"] },
+      status: { in: occupiedStatuses },
       OR: [
         {
           AND: [

@@ -1,3 +1,4 @@
+import { occupiedStatuses } from "../services/occupied.js";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../../db.js";
@@ -62,7 +63,7 @@ router.get("/", authenticate, authorize("PATIENT"), async (req, res, next) => {
         bookings: {
           none: {
             status: {
-              in: ["REQUESTED", "ACCEPTED", "CONFIRMED", "RESCHEDULED"],
+              in: occupiedStatuses,
             },
             scheduledStart: { lt: end },
             scheduledEnd: { gt: start },

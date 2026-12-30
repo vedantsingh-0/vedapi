@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { Copy, ShieldCheck, X } from "lucide-react";
 import { vedapiId } from "@/auth/roles";
@@ -132,6 +133,12 @@ export function Application({
       ) : status === "VERIFIED" ? (
         <>
           <h3>Booking setup</h3>
+          <Link
+            className="admin-link ad-times-link"
+            to={"/admin?view=slots&provider=" + encodeURIComponent(profile.id)}
+          >
+            View available slots
+          </Link>
           <p>
             {setup.services} active treatments · {setup.serviceAreas} service
             areas · {setup.availabilitySlots} weekly time slots

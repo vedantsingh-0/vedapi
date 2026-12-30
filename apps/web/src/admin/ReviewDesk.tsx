@@ -1,5 +1,7 @@
+import { useSearchParams } from "react-router-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  CalendarDays,
   ArrowLeft,
   ArrowRight,
   ChevronRight,
@@ -12,6 +14,7 @@ import { api, ApiError } from "@/api/client";
 import { Application } from "./Application";
 import { statusName, type Applicant, type Status } from "./model";
 import { Brand } from "./Brand";
+import { Operations } from "./Operations";
 
 type Overview = {
   patients: number;
@@ -38,6 +41,15 @@ export function ReviewDesk({
   logout: () => Promise<void>;
   busy: boolean;
 }) {
+  const [params, setParams] = useSearchParams();
+  const value = params.get("view");
+  const view =
+    value === "bookings" ||
+    value === "slots" ||
+    value === "calls" ||
+    value === "treatments"
+      ? value
+      : "applications";
   const [overview, setOverview] = useState<Overview>();
   const [queue, setQueue] = useState<Queue>();
   const [filter, setFilter] = useState<Status>("PENDING");
@@ -52,6 +64,19 @@ export function ReviewDesk({
     let cancelled = false;
     setQueue(undefined);
     setError("");
+    if (view !== "applications") {
+      void api
+        .get<Overview>("/api/admin/overview")
+        .then((data) => {
+          if (!cancelled) setOverview(data);
+        })
+        .catch(() => {
+          if (!cancelled) setOverview(undefined);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
     const params = new URLSearchParams({
       verificationStatus: filter,
       page: String(page),
@@ -85,7 +110,7 @@ export function ReviewDesk({
     return () => {
       cancelled = true;
     };
-  }, [filter, name, page, revision]);
+  }, [filter, name, page, revision, view]);
   const profile = queue?.physiotherapists.find((item) => item.id === selected);
   function change(status: Status, search: string, next = 1, feedback = "") {
     setQueue(undefined);
@@ -117,150 +142,197 @@ export function ReviewDesk({
       <div className="ad-width ad-main">
         <div className="ad-row ad-heading">
           <h1>Administration</h1>
-          <button type="button" onClick={() => change(filter, name, page)}>
+          <button
+            type="button"
+            onClick={() =>
+              view === "applications"
+                ? change(filter, name, page)
+                : setRevision((current) => current + 1)
+            }
+          >
             <RefreshCw size={16} /> Refresh
           </button>
         </div>
-        <dl className="ad-metrics">
+        <div className="ad-metrics">
+          <div>
+            <span>Patients</span>
+            <strong>{overview?.patients ?? "—"}</strong>
+          </div>
           {(
             [
-              ["Patients", overview?.patients],
-              ["Bookings", overview?.bookings],
-              ["Intro calls", overview?.calls],
-              ["Active treatments", overview?.services],
+              ["Bookings", overview?.bookings, "bookings"],
+              ["Intro calls", overview?.calls, "calls"],
+              ["Active treatments", overview?.services, "treatments"],
             ] as const
-          ).map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value ?? "—"}</dd>
-            </div>
-          ))}
-        </dl>
-        <h2>Physiotherapists</h2>
-        <div className="ad-row ad-controls">
-          <div
-            className="ad-tabs"
-            role="group"
-            aria-label="Filter by review status"
-          >
-            {filters.map((status) => (
-              <button
-                type="button"
-                key={status}
-                aria-pressed={filter === status}
-                onClick={() => change(status, "")}
-              >
-                {statusName[status]}{" "}
-                {
-                  overview?.[
-                    status === "PENDING"
-                      ? "pending"
-                      : status === "VERIFIED"
-                        ? "verified"
-                        : "rejected"
-                  ]
-                }
-              </button>
-            ))}
-          </div>
-          <form onSubmit={search}>
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              maxLength={100}
-              aria-label="Search by name"
-              placeholder="Search by name"
-            />
-            <button type="submit" aria-label="Search">
-              <Search size={18} />
+          ).map(([label, count, key]) => (
+            <button
+              type="button"
+              key={key}
+              aria-pressed={view === key}
+              onClick={() => setParams({ view: key })}
+            >
+              <span>
+                {label}
+                <ChevronRight size={17} />
+              </span>
+              <strong>{count ?? "—"}</strong>
             </button>
-          </form>
+          ))}
         </div>
-        {notice && (
-          <p className="ad-notice" role="status">
-            {notice}
-          </p>
-        )}
-        {error ? (
-          <p role="alert" className="admin-error">
-            {error}
-          </p>
-        ) : !queue ? (
-          <p role="status">Loading applications…</p>
-        ) : !queue.total ? (
-          <div className="ad-empty">
-            {name
-              ? "No matching physiotherapists."
-              : filter === "PENDING"
-                ? "No applications awaiting review."
-                : "No " +
-                  statusName[filter].toLowerCase() +
-                  " physiotherapists."}
-            {name && (
-              <button
-                type="button"
-                className="admin-link"
-                onClick={() => change(filter, "")}
-              >
-                Clear search
-              </button>
-            )}
-          </div>
+        <nav className="ad-nav" aria-label="Administration">
+          <button
+            type="button"
+            aria-pressed={view === "applications"}
+            onClick={() => setParams({})}
+          >
+            Physiotherapists
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === "bookings"}
+            onClick={() => setParams({ view: "bookings" })}
+          >
+            Bookings
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === "slots"}
+            onClick={() => setParams({ view: "slots" })}
+          >
+            <CalendarDays size={17} />
+            Available slots
+          </button>
+        </nav>
+        {view !== "applications" ? (
+          <Operations view={view} revision={revision} />
         ) : (
-          <div className="ad-grid">
-            <section className="ad-list" aria-label="Physiotherapists">
-              {queue.physiotherapists.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={item.id === selected}
-                  onClick={() => {
-                    setSelected(item.id);
-                    setNotice("");
-                  }}
-                >
-                  <span>
-                    <strong>{item.displayName}</strong>
-                    <small>
-                      {item.qualification || "Qualification missing"}
-                    </small>
-                  </span>
-                  <ChevronRight size={18} />
+          <>
+            <div className="ad-row ad-controls">
+              <div
+                className="ad-tabs"
+                role="group"
+                aria-label="Filter by review status"
+              >
+                {filters.map((status) => (
+                  <button
+                    type="button"
+                    key={status}
+                    aria-pressed={filter === status}
+                    onClick={() => change(status, "")}
+                  >
+                    {statusName[status]}{" "}
+                    {
+                      overview?.[
+                        status === "PENDING"
+                          ? "pending"
+                          : status === "VERIFIED"
+                            ? "verified"
+                            : "rejected"
+                      ]
+                    }
+                  </button>
+                ))}
+              </div>
+              <form onSubmit={search}>
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  maxLength={100}
+                  aria-label="Search by name"
+                  placeholder="Search by name"
+                />
+                <button type="submit" aria-label="Search">
+                  <Search size={18} />
                 </button>
-              ))}
-              {queue.totalPages > 1 && (
-                <div className="ad-row ad-pages">
-                  <button
-                    type="button"
-                    disabled={page === 1}
-                    aria-label="Previous page"
-                    onClick={() => change(filter, name, page - 1)}
-                  >
-                    <ArrowLeft size={16} />
-                  </button>
-                  <span>
-                    Page {page} of {queue.totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={page === queue.totalPages}
-                    aria-label="Next page"
-                    onClick={() => change(filter, name, page + 1)}
-                  >
-                    <ArrowRight size={16} />
-                  </button>
-                </div>
-              )}
-            </section>
-            {profile && (
-              <Application
-                key={profile.id}
-                profile={profile}
-                done={(message) => change(filter, name, page, message)}
-              />
+              </form>
+            </div>
+            {notice && (
+              <p className="ad-notice" role="status">
+                {notice}
+              </p>
             )}
-          </div>
+            {error ? (
+              <p role="alert" className="admin-error">
+                {error}
+              </p>
+            ) : !queue ? (
+              <p role="status">Loading applications…</p>
+            ) : !queue.total ? (
+              <div className="ad-empty">
+                {name
+                  ? "No matching physiotherapists."
+                  : filter === "PENDING"
+                    ? "No applications awaiting review."
+                    : "No " +
+                      statusName[filter].toLowerCase() +
+                      " physiotherapists."}
+                {name && (
+                  <button
+                    type="button"
+                    className="admin-link"
+                    onClick={() => change(filter, "")}
+                  >
+                    Clear search
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="ad-grid">
+                <section className="ad-list" aria-label="Physiotherapists">
+                  {queue.physiotherapists.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={item.id === selected}
+                      onClick={() => {
+                        setSelected(item.id);
+                        setNotice("");
+                      }}
+                    >
+                      <span>
+                        <strong>{item.displayName}</strong>
+                        <small>
+                          {item.qualification || "Qualification missing"}
+                        </small>
+                      </span>
+                      <ChevronRight size={18} />
+                    </button>
+                  ))}
+                  {queue.totalPages > 1 && (
+                    <div className="ad-row ad-pages">
+                      <button
+                        type="button"
+                        disabled={page === 1}
+                        aria-label="Previous page"
+                        onClick={() => change(filter, name, page - 1)}
+                      >
+                        <ArrowLeft size={16} />
+                      </button>
+                      <span>
+                        Page {page} of {queue.totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={page === queue.totalPages}
+                        aria-label="Next page"
+                        onClick={() => change(filter, name, page + 1)}
+                      >
+                        <ArrowRight size={16} />
+                      </button>
+                    </div>
+                  )}
+                </section>
+                {profile && (
+                  <Application
+                    key={profile.id}
+                    profile={profile}
+                    done={(message) => change(filter, name, page, message)}
+                  />
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
     </main>

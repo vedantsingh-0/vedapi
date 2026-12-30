@@ -283,3 +283,10 @@
     padding: 1.1rem;
   }
 }
+
+.vd-box .vd-field-help {
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
