@@ -137,7 +137,10 @@ export function SignIn({
           qualification: field("qualification"),
           institution: field("institution"),
           ...(academic
-            ? { rollNumber: field("rollNumber") }
+            ? {
+                rollNumber: field("rollNumber"),
+                graduationYear: Number(field("graduationYear")),
+              }
             : { licenseNumber: field("licenseNumber") }),
         };
         if (
@@ -239,7 +242,7 @@ export function SignIn({
             {uploading
               ? "Use the email and password from your pending application. This does not sign you in."
               : applying
-                ? "Submit your details for review. You can sign in after approval."
+                ? "Submit your details for review. Sign-in requires professional approval."
                 : registering
                   ? "Register as a patient to book your first visit."
                   : "Choose your role to continue."}
@@ -291,7 +294,7 @@ export function SignIn({
                   : "Application submitted."}
               </strong>{" "}
               {applying && academic
-                ? "Your academic documents are awaiting review. Add your professional registration number and certificate before approval."
+                ? "Your academic record is awaiting review. Add your professional registration number and certificate for sign-in and bookings."
                 : "Your application is waiting for the admin to review it."}
             </p>
           ) : (

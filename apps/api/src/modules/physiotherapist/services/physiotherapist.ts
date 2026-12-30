@@ -543,6 +543,17 @@ export async function listPhysiotherapists(
       where,
       include: {
         documents: { select: { kind: true } },
+        academicRecord:
+          role === "PLATFORM_ADMIN"
+            ? {
+                select: {
+                  reviewedAt: true,
+                  passingYear: true,
+                  source: true,
+                  reviewer: { select: { name: true } },
+                },
+              }
+            : false,
         _count: {
           select: {
             services: {

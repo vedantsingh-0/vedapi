@@ -64,6 +64,39 @@ function decrypt(bytes: Buffer, id: string, kind: string, mime: string) {
   return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]);
 }
 
+// New applications without an uploaded result must not fabricate a document.
+export function sealAcademicRoll(roll: string, id: string) {
+  return encrypt(Buffer.from(roll), id, "ACADEMIC_ROLL", "text/plain");
+}
+
+export async function readAcademicRoll(id: string) {
+  const record = await prisma.academicRecord.findUnique({
+    where: { physiotherapistId: id },
+    select: { encryptedRollNumber: true },
+  });
+  if (record?.encryptedRollNumber)
+    return decrypt(
+      record.encryptedRollNumber,
+      id,
+      "ACADEMIC_ROLL",
+      "text/plain",
+    ).toString("utf8");
+  const result = await prisma.professionalDocument.findUnique({
+    where: {
+      physiotherapistId_kind: { physiotherapistId: id, kind: "QUALIFICATION" },
+    },
+    select: { encryptedRollNumber: true, mime: true },
+  });
+  return result?.encryptedRollNumber
+    ? decrypt(
+        result.encryptedRollNumber,
+        id,
+        "ROLL_NUMBER",
+        result.mime,
+      ).toString("utf8")
+    : undefined;
+}
+
 export function encryptDocuments(
   input: z.infer<typeof documentsSchema>,
   id: string,

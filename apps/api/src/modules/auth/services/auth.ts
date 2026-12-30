@@ -1,4 +1,7 @@
-import { encryptDocuments } from "../../physiotherapist/documents.js";
+import {
+  encryptDocuments,
+  sealAcademicRoll,
+} from "../../physiotherapist/documents.js";
 import type { User, Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../../db.js";
@@ -163,6 +166,19 @@ export async function register(
                     input.professional!.rollNumber,
                   ),
                 },
+                graduationYear: input.professional?.graduationYear,
+                academicRecord:
+                  input.professional?.rollNumber &&
+                  !input.professional.documents.qualification
+                    ? {
+                        create: {
+                          encryptedRollNumber: sealAcademicRoll(
+                            input.professional.rollNumber,
+                            profileId,
+                          ),
+                        },
+                      }
+                    : undefined,
                 qualification: input.professional?.qualification,
                 institution: input.professional?.institution,
                 licenseNumber: input.professional?.licenseNumber,
@@ -253,11 +269,22 @@ export async function login(
       user.physiotherapist?.verificationStatus !== "VERIFIED" ||
       !user.physiotherapist.isActive)
   ) {
+    const academic =
+      user.physiotherapist?.verificationStatus === "PENDING" &&
+      user.accountStatus === "PENDING_VERIFICATION" &&
+      user.physiotherapist.isActive
+        ? await prisma.academicRecord.findUnique({
+            where: { physiotherapistId: user.physiotherapist.id },
+            select: { reviewedAt: true },
+          })
+        : null;
     throw ApiError.forbidden(
       "NOT_VERIFIED",
       user.physiotherapist?.verificationStatus === "REJECTED"
         ? "This application was not approved. Contact your clinic or Vedapi."
-        : "Your physiotherapist account is awaiting approval.",
+        : academic?.reviewedAt
+          ? "Your academic record is approved. Professional registration is still required for sign-in and bookings."
+          : "Your physiotherapist account is awaiting approval.",
     );
   }
 

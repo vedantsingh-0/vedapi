@@ -36,6 +36,6 @@ export async function documents(data: FormData, academic = false) {
     registration: academic
       ? undefined
       : await read(data.get("registration"), true),
-    qualification: await read(data.get("degree"), academic),
+    qualification: await read(data.get("degree"), false),
   };
 }

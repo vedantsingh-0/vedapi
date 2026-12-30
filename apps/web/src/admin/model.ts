@@ -9,6 +9,13 @@ export type Applicant = {
     accountStatus: string;
   };
   documents?: { kind: string }[];
+  graduationYear?: number | null;
+  academicRecord?: {
+    reviewedAt: string | null;
+    source: string | null;
+    passingYear: number | null;
+    reviewer: { name: string } | null;
+  } | null;
   qualification: string | null;
   institution: string | null;
   licenseNumber: string | null;

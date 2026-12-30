@@ -521,3 +521,38 @@
 .ad-certificates a {
   padding-block: 0.5rem;
 }
+.ad-academic {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 1.2rem;
+  border: 1px solid #c8ded5;
+  padding: 1rem;
+  border-radius: 0.8rem;
+  background: #f4faf7;
+  overflow-wrap: anywhere;
+}
+.ad-academic-fields {
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.ad-academic-fields label {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 0.94rem;
+}
+.ad-academic-fields select,
+.ad-academic-fields input {
+  border: 1px solid #b4c8bc;
+  border-radius: 0.55rem;
+  background: white;
+  padding: 0.65rem;
+  min-width: 0;
+  width: 100%;
+  font-weight: 400;
+}
+.ad-academic .ad-actions {
+  margin-top: 0;
+}

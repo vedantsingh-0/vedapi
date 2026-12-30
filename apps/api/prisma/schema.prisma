@@ -117,6 +117,7 @@ model User {
   patient         Patient?
   physiotherapist Physiotherapist?
   refreshTokens   RefreshToken[]
+  academicReviews AcademicRecord[] @relation("AcademicReviewer")
 
   @@index([clinicId])
   @@index([email])
@@ -217,6 +218,7 @@ model Physiotherapist {
   user                   User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
   introCalls             IntroCall[]
   documents              ProfessionalDocument[]
+  academicRecord         AcademicRecord?
   specialties            PhysiotherapistSpecialty[]
   services               PhysiotherapistService[]
   serviceAreas           ServiceArea[]
@@ -621,4 +623,21 @@ model ProfessionalDocument {
 
   @@unique([physiotherapistId, kind])
   @@map("professional_documents")
+}
+
+
+// An academic check is independent of professional verification. Older applications
+// already have their encrypted roll number on the qualification document.
+model AcademicRecord {
+  physiotherapistId   String @id
+  encryptedRollNumber Bytes?
+  reviewedAt          DateTime?
+  reviewerId          String?
+  source              String?
+  passingYear         Int?
+  physiotherapist     Physiotherapist @relation(fields: [physiotherapistId], references: [id], onDelete: Cascade)
+  reviewer            User? @relation("AcademicReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+
+  @@index([reviewerId])
+  @@map("academic_records")
 }

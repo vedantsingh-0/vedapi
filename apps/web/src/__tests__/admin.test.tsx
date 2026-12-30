@@ -122,7 +122,9 @@ it("shows the professional number, while withholding the internal ID until appro
     />,
   );
   expect(graduate).toContain("Registration pending");
-  expect(graduate).toContain("Review certificates");
+  expect(graduate).toContain("Review academic details");
+  expect(graduate).toContain("Approve academic record");
+  expect(graduate).not.toContain("Approve for practice");
   expect(graduate).toContain("disabled");
   expect(
     renderToStaticMarkup(
@@ -171,6 +173,44 @@ it("provides a date and status filter and a separate slot picker for admins", ()
   expect(
     render({ ...user, role: "PATIENT" }, "/admin?view=bookings"),
   ).not.toContain("All statuses");
+});
+it("keeps academic approval separate from final professional approval", () => {
+  const renderAcademic = (approved: boolean) =>
+    renderToStaticMarkup(
+      <Application
+        profile={{
+          ...profile,
+          licenseNumber: null,
+          documents: [],
+          graduationYear: 2024,
+          academicRecord: approved
+            ? {
+                reviewedAt: "2026-12-30T06:00:00Z",
+                source: "UNIVERSITY_PORTAL",
+                passingYear: 2024,
+                reviewer: { name: "Reviewer" },
+              }
+            : {
+                reviewedAt: null,
+                source: null,
+                passingYear: null,
+                reviewer: null,
+              },
+        }}
+        done={vi.fn()}
+      />,
+    );
+  const open = renderAcademic(false);
+  expect(open).toContain("Review academic details");
+  expect(open).toContain("Approve academic record");
+  expect(open).not.toContain("Approve for practice");
+  expect(open).not.toContain("VDP-");
+  const reviewed = renderAcademic(true);
+  expect(reviewed).toContain("Academic record approved");
+  expect(reviewed).toContain("University result portal");
+  expect(reviewed).toContain("Sign-in and bookings remain blocked");
+  expect(reviewed).not.toContain("Approve academic record");
+  expect(reviewed).not.toContain("VDP-");
 });
 it("shows the booking and date in IST and links to the right clinician's open slots", () => {
   const visit: Booking = {

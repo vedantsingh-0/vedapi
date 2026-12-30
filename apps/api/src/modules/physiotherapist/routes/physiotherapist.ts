@@ -1,4 +1,5 @@
-import { reviewDocuments } from "../documents.js";
+import { reviewDocuments, readAcademicRoll } from "../documents.js";
+import { approveAcademicRecord, academicReviewSchema } from "../academic.js";
 import { Router } from "express";
 import {
   getMyProfileController,
@@ -64,7 +65,24 @@ router.get(
   (req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     void reviewDocuments(req.params.id)
-      .then((documents) => res.json({ documents }))
+      .then(async (documents) => {
+        const rollNumber =
+          documents.find((doc) => doc.rollNumber)?.rollNumber ??
+          (await readAcademicRoll(req.params.id));
+        res.json({ documents, rollNumber });
+      })
+      .catch(next);
+  },
+);
+router.post(
+  "/:id/academic-review",
+  authorize("PLATFORM_ADMIN"),
+  validate(academicReviewSchema),
+  (req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    const input = academicReviewSchema.shape.body.parse(req.body);
+    void approveAcademicRecord(req.params.id, req.user!.sub, input)
+      .then((review) => res.status(201).json({ review }))
       .catch(next);
   },
 );

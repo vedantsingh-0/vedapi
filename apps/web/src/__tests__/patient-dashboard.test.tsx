@@ -118,7 +118,10 @@ describe("Patient dashboard", () => {
       <DocumentFields academic uploading={false} change={vi.fn()} />,
     );
     expect(academic).toContain("University roll number");
-    expect(academic).toContain("Final BPT result");
+    expect(academic).toContain(
+      "Final BPT result or degree certificate (optional)",
+    );
+    expect(academic).toContain("Passing year");
     expect(academic).not.toContain('name="licenseNumber"');
     expect(application).toContain("Qualification");
     expect(application).toContain("Registration certificate");

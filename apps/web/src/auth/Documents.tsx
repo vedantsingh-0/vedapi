@@ -39,19 +39,31 @@ export function DocumentFields({
             </span>
           </label>
           <label>
-            Final BPT result or degree certificate
+            Passing year
+            <span className="vd-input">
+              <input
+                name="graduationYear"
+                type="number"
+                min={1950}
+                max={new Date().getFullYear()}
+                required
+                placeholder="Year you passed"
+              />
+            </span>
+          </label>
+          <label>
+            Final BPT result or degree certificate (optional)
             <input
               className="vd-file"
               type="file"
               name="degree"
               accept={accept}
-              required
             />
           </label>
           <small className="vd-field-help">
-            You can apply now. Add your registration number and certificate
-            later to become eligible for approval. Your roll number alone cannot
-            unlock bookings.
+            Vedapi can review your academic record using the university roll
+            number and passing year. You still need professional registration
+            for sign-in and bookings.
           </small>
         </>
       ) : (

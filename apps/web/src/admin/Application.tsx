@@ -5,6 +5,7 @@ import { vedapiId } from "@/auth/roles";
 import { api, ApiError } from "@/api/client";
 
 import { statusName, type Applicant } from "./model";
+import { AcademicReview, type AcademicDecision } from "./AcademicReview";
 
 function InternalId({ id }: { id: string }) {
   const [copy, setCopy] = useState("");
@@ -41,6 +42,7 @@ export function Application({
     useState<
       { kind: string; mime: string; data: string; rollNumber?: string }[]
     >();
+  const [rollNumber, setRollNumber] = useState<string>();
   const [opened, setOpened] = useState<string[]>([]);
   const hasCertificate = profile.documents?.some(
     (d) => d.kind === "REGISTRATION",
@@ -48,6 +50,8 @@ export function Application({
   const hasAcademic = profile.documents?.some(
     (d) => d.kind === "QUALIFICATION",
   );
+  const academic =
+    !!profile.academicRecord || (hasAcademic && !profile.licenseNumber);
   const reviewed =
     !!files?.some((d) => d.kind === "REGISTRATION") &&
     files.every((d) => opened.includes(d.kind));
@@ -56,6 +60,7 @@ export function Application({
     setBusy(true);
     try {
       const result = await api.get<{
+        rollNumber?: string;
         documents: {
           kind: string;
           mime: string;
@@ -68,7 +73,8 @@ export function Application({
           "/documents",
       );
       setFiles(result.documents);
-      if (!result.documents.length)
+      setRollNumber(result.rollNumber);
+      if (!result.documents.length && !result.rollNumber)
         setMessage("No documents found. Refresh the application.");
     } catch (e) {
       setMessage(
@@ -93,6 +99,39 @@ export function Application({
     profile.institution,
     profile.licenseNumber,
   ].every((value) => value?.trim());
+  async function approveAcademic(decision: AcademicDecision) {
+    if (busy || disabled || !rollNumber || status !== "PENDING") return;
+    if (
+      !window.confirm(
+        "Approve the academic record for " +
+          user.name +
+          "? This does not enable sign-in or bookings.",
+      )
+    )
+      return;
+    setMessage("");
+    setBusy(true);
+    try {
+      await api.post(
+        "/api/physiotherapists/" +
+          encodeURIComponent(profile.id) +
+          "/academic-review",
+        { ...decision, reviewedAt: profile.updatedAt },
+      );
+      done(
+        user.name +
+          "’s academic record approved. Professional registration is still pending.",
+      );
+    } catch (err) {
+      setMessage(
+        err instanceof ApiError
+          ? err.message
+          : "Could not save the academic review. Refresh before trying again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   async function review(action: "VERIFIED" | "REJECTED") {
     if (
       busy ||
@@ -170,6 +209,13 @@ export function Application({
           </div>
         )}
       </dl>
+      {status !== "PENDING" && profile.academicRecord?.reviewedAt && (
+        <AcademicReview
+          profile={profile}
+          busy={busy}
+          approve={approveAcademic}
+        />
+      )}
       {disabled ? (
         <p role="alert">
           This account is disabled. Review cannot reactivate it.
@@ -194,14 +240,14 @@ export function Application({
         </>
       ) : (
         <>
-          <h3>Submitted certificates</h3>
-          {!hasCertificate && (
+          <h3>{academic ? "Academic details" : "Submitted certificates"}</h3>
+          {!hasCertificate && !academic && (
             <p role="alert">
               No registration certificate on file. Ask the applicant to use “Add
               a missing certificate” on the physiotherapist sign-in page.
             </p>
           )}
-          {(hasCertificate || hasAcademic) &&
+          {(hasCertificate || hasAcademic || academic) &&
             (!files ? (
               <button
                 type="button"
@@ -209,7 +255,11 @@ export function Application({
                 disabled={busy}
                 onClick={() => void viewDocuments()}
               >
-                Review certificates ({profile.documents?.length})
+                {academic && !hasCertificate
+                  ? "Review academic details"
+                  : "Review certificates"}
+                {!!profile.documents?.length &&
+                  " (" + profile.documents.length + ")"}
               </button>
             ) : (
               <div className="ad-certificates">
@@ -227,9 +277,6 @@ export function Application({
                           ? "Final result or degree certificate"
                           : label}
                       </strong>
-                      {f.rollNumber && (
-                        <p>University roll number: {f.rollNumber}</p>
-                      )}
                       {pdf ? (
                         <a
                           className="admin-link"
@@ -260,10 +307,18 @@ export function Application({
                 })}
               </div>
             ))}
+          {status === "PENDING" && (academic || !!rollNumber) && (
+            <AcademicReview
+              profile={profile}
+              rollNumber={rollNumber}
+              busy={busy}
+              approve={approveAcademic}
+            />
+          )}
           {!complete ? (
             <p role="alert">
               {!profile.licenseNumber
-                ? "Registration pending. Review the academic result, but do not approve until registration is verified."
+                ? "Registration pending. Ask the applicant to use “Add a missing certificate” on the physiotherapist sign-in page before professional approval."
                 : "Missing credentials. Approval is unavailable."}
             </p>
           ) : (
@@ -295,15 +350,17 @@ export function Application({
             </p>
           )}
           <div className="ad-actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={busy || !checked || !complete || !reviewed}
-              onClick={() => void review("VERIFIED")}
-            >
-              <ShieldCheck size={18} />
-              {busy ? "Saving…" : "Approve"}
-            </button>
+            {complete && (
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || !checked || !complete || !reviewed}
+                onClick={() => void review("VERIFIED")}
+              >
+                <ShieldCheck size={18} />
+                {busy ? "Saving…" : "Approve for practice"}
+              </button>
+            )}
             <button
               type="button"
               className="ad-reject"

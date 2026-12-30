@@ -26,6 +26,12 @@ export const registerSchema = z.object({
           institution: z.string().trim().min(2).max(200),
           licenseNumber: z.string().trim().min(3).max(100).optional(),
           rollNumber: z.string().trim().min(2).max(80).optional(),
+          graduationYear: z
+            .number()
+            .int()
+            .min(1950)
+            .max(new Date().getFullYear())
+            .optional(),
         })
         .strict()
         .refine(
@@ -34,10 +40,10 @@ export const registerSchema = z.object({
               ? !!p.documents.registration && !p.rollNumber
               : !p.documents.registration &&
                 !!p.rollNumber &&
-                !!p.documents.qualification,
+                (!!p.documents.qualification || !!p.graduationYear),
           {
             message:
-              "Submit your registration number and certificate, or a university roll number and final result.",
+              "Supply a registration number and certificate, or a university roll number with a passing year or final result.",
           },
         )
         .optional(),

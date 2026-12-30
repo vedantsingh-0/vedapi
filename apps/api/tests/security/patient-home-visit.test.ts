@@ -467,6 +467,33 @@ describe("Patient home visit flow", () => {
     });
     await review().expect(400);
     await request(app).post("/api/auth/login").send(credentials).expect(403);
+    const academic = await request(app)
+      .post(path + "/academic-review")
+      .set("Authorization", auth(admin.token))
+      .send({
+        source: "REGISTRAR",
+        reviewedAt: profile.updatedAt.toISOString(),
+        passingYear: 2023,
+        confirmed: true,
+      })
+      .expect(201);
+    expect(academic.body.review.source).toBe("REGISTRAR");
+    await review().expect(400);
+    const denied = await request(app)
+      .post("/api/auth/login")
+      .send(credentials)
+      .expect(403);
+    expect(denied.body.error.message).toContain("academic record is approved");
+    expect(denied.body).not.toHaveProperty("accessToken");
+    expect(
+      await db.academicRecord.findUniqueOrThrow({
+        where: { physiotherapistId: id },
+      }),
+    ).toMatchObject({
+      reviewerId: admin.id,
+      encryptedRollNumber: null,
+      passingYear: 2023,
+    });
     const submit = (number?: string) =>
       request(app)
         .post("/api/auth/pending-documents")
@@ -482,6 +509,125 @@ describe("Patient home visit flow", () => {
     await request(app).post("/api/auth/login").send(credentials).expect(403);
     await review().expect(200);
     await request(app).post("/api/auth/login").send(credentials).expect(200);
+  });
+  it("reviews a roll-only application once without enabling practice or leaking the roll number", async () => {
+    const credentials = {
+      email: run + "rollonly@example.test",
+      password: randomUUID(),
+    };
+    const rollNumber = "TEST-" + run;
+    const submitted = await request(app)
+      .post("/api/auth/register")
+      .send({
+        ...credentials,
+        name: "Roll Only",
+        role: "PHYSIOTHERAPIST",
+        professional: {
+          qualification: "BPT",
+          institution: "Test university",
+          rollNumber,
+          graduationYear: 2024,
+          documents: {},
+        },
+      })
+      .expect(201);
+    const user = submitted.body.user;
+    users.push(user.id);
+    expect(submitted.body).not.toHaveProperty("accessToken");
+    const id = user.physiotherapist.id;
+    const path = "/api/physiotherapists/" + id;
+    const admin = await person("PLATFORM_ADMIN", "rollReviewer");
+    const initial = await db.physiotherapist.findUniqueOrThrow({
+      where: { id },
+      include: { academicRecord: true },
+    });
+    expect(
+      initial.academicRecord?.encryptedRollNumber?.includes(
+        Buffer.from(rollNumber),
+      ),
+    ).toBe(false);
+    const check = {
+      source: "UNIVERSITY_PORTAL",
+      passingYear: 2024,
+      reviewedAt: initial.updatedAt.toISOString(),
+      confirmed: true,
+    };
+    const decide = (token: string, body: object = check, url = path) =>
+      request(app)
+        .post(url + "/academic-review")
+        .set("Authorization", auth(token))
+        .send(body);
+    const docs = (token: string) =>
+      request(app)
+        .get(path + "/documents")
+        .set("Authorization", auth(token));
+    await docs(patient).expect(403);
+    await docs(therapist).expect(403);
+    expect((await docs(admin.token).expect(200)).body).toEqual({
+      documents: [],
+      rollNumber,
+    });
+    await decide(therapist).expect(403);
+    await decide(patient).expect(403);
+    await decide(admin.token, { ...check, confirmed: false }).expect(400);
+    await decide(admin.token, { ...check, source: "SCREENSHOT" }).expect(400);
+    await decide(admin.token, { ...check, passingYear: 2023 }).expect(400);
+    await decide(admin.token, {
+      ...check,
+      verificationStatus: "VERIFIED",
+    }).expect(400);
+    await decide(admin.token, {
+      ...check,
+      reviewedAt: new Date(0).toISOString(),
+    }).expect(409);
+    const noRoll = await db.physiotherapist.findUniqueOrThrow({
+      where: { id: provider },
+    });
+    await decide(
+      admin.token,
+      { ...check, reviewedAt: noRoll.updatedAt.toISOString() },
+      "/api/physiotherapists/" + provider,
+    ).expect(400);
+    const results = await Promise.all([
+      decide(admin.token),
+      decide(admin.token),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    const after = await db.physiotherapist.findUniqueOrThrow({
+      where: { id },
+      include: { academicRecord: true, user: true },
+    });
+    expect(after).toMatchObject({
+      verificationStatus: "PENDING",
+      verifiedAt: null,
+      licenseNumber: null,
+      user: { accountStatus: "PENDING_VERIFICATION" },
+      academicRecord: {
+        reviewerId: admin.id,
+        source: "UNIVERSITY_PORTAL",
+        passingYear: 2024,
+      },
+    });
+    expect(await db.refreshToken.count({ where: { userId: user.id } })).toBe(0);
+    const queue = await request(app)
+      .get("/api/physiotherapists?name=Roll%20Only")
+      .set("Authorization", auth(admin.token))
+      .expect(200);
+    expect(JSON.stringify(queue.body)).not.toContain(rollNumber);
+    expect(queue.body.physiotherapists[0].academicRecord).toMatchObject({
+      reviewer: { name: "rollReviewer" },
+      passingYear: 2024,
+    });
+    expect(queue.body.physiotherapists[0].academicRecord).not.toHaveProperty(
+      "encryptedRollNumber",
+    );
+    await request(app).post("/api/auth/login").send(credentials).expect(403);
+    await request(app)
+      .patch(path + "/verification")
+      .set("Authorization", auth(admin.token))
+      .send({ verificationStatus: "VERIFIED", documentsChecked: true })
+      .expect(400);
+    await book(patient, randomUUID(), "09:00", id).expect(400);
   });
   it("keeps care and staff sign-in and refresh sessions separate", async () => {
     const credentials = {

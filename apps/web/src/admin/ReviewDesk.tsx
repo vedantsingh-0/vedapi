@@ -297,6 +297,9 @@ export function ReviewDesk({
                         <strong>{item.displayName}</strong>
                         <small>
                           {item.qualification || "Qualification missing"}
+                          {filter === "PENDING" &&
+                            item.academicRecord?.reviewedAt &&
+                            " · Academic record approved"}
                         </small>
                       </span>
                       <ChevronRight size={18} />
