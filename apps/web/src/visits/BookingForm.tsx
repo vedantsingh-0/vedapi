@@ -28,6 +28,7 @@ import {
   House,
   LocateFixed,
 } from "lucide-react";
+import { currentPosition, lookupArea, type Area } from "./location";
 import "./booking.css";
 const pilotLocalities = [
   "Nagwa",
@@ -58,7 +59,13 @@ export function AddressForm({
   );
   const [pinMessage, setPinMessage] = useState("");
   const [locating, setLocating] = useState(false);
-  function locate() {
+  const [suggestion, setSuggestion] = useState<Area | null>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  async function locate(withArea: boolean) {
+    if (locating || busy) return;
+    setSuggestion(null);
     if (demo) {
       setPin({ latitude: 25.28, longitude: 82.99 });
       setPinMessage(
@@ -66,35 +73,51 @@ export function AddressForm({
       );
       return;
     }
-    if (!navigator.geolocation) {
-      setPinMessage("Location unavailable. You can still save the address.");
-      return;
-    }
+    const request = new AbortController();
+    pending.current = request;
     setLocating(true);
     setPinMessage("Finding your current position…");
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        setLocating(false);
-        if (coords.accuracy > 200) {
-          setPinMessage(
-            "The location is too approximate. Try again or save without a pin.",
-          );
-          return;
-        }
-        setPin({ latitude: coords.latitude, longitude: coords.longitude });
-        setPinMessage("Pin set. Save only if you are at the visit address.");
-      },
-      () => {
-        setLocating(false);
+    try {
+      const position = await currentPosition();
+      if (request.signal.aborted) return;
+      setPin(position);
+      setPinMessage("Pin ready. Save only if you’re at the visit address.");
+      if (!withArea) return;
+      setPinMessage("Looking up your area…");
+      const area = await lookupArea(position, request.signal).catch(() => null);
+      if (request.signal.aborted) return;
+      setSuggestion(area);
+      setPinMessage(
+        area
+          ? "Check the suggested details before applying them. Enter your house number and street yourself."
+          : "Pin ready. We couldn’t look up your area. Enter it manually.",
+      );
+    } catch (error) {
+      if (!request.signal.aborted) {
         setPinMessage(
-          "Could not get your location. Check permissions or continue without a pin.",
+          error instanceof Error
+            ? error.message
+            : "Couldn’t locate you. Enter your address manually.",
         );
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
+      }
+    } finally {
+      if (!request.signal.aborted) setLocating(false);
+    }
+  }
+  function applyArea() {
+    if (!suggestion || busy) return;
+    for (const [key, value] of Object.entries(suggestion)) {
+      const input = form.current?.elements.namedItem(key);
+      if (input instanceof HTMLInputElement && value) input.value = value;
+    }
+    setSuggestion(null);
+    setPinMessage(
+      "Check your locality and PIN. Nothing is saved until you select Save address.",
     );
   }
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (locating || busy) return;
     const data = new FormData(e.currentTarget);
     const read = (name: string) => String(data.get(name) ?? "").trim();
     onAdd({
@@ -110,8 +133,96 @@ export function AddressForm({
     });
   }
   return (
-    <form className="v-form" onSubmit={submit}>
+    <form ref={form} className="v-form" onSubmit={submit}>
       <h2>{initial ? "Edit address" : "Add a visit address"}</h2>
+      <div className="vb-pin">
+        <button
+          type="button"
+          className="text-link"
+          disabled={locating || busy}
+          onClick={() => void locate(false)}
+        >
+          <LocateFixed />
+          {demo
+            ? "Use a sample pin"
+            : pin
+              ? "Update location pin"
+              : "Use my current location"}
+        </button>
+        {pin && (
+          <button
+            type="button"
+            className="text-link"
+            disabled={locating || busy}
+            onClick={() => {
+              setPin(null);
+              setPinMessage("");
+              setSuggestion(null);
+            }}
+          >
+            Remove pin
+          </button>
+        )}
+        <p role="status">
+          {pinMessage ||
+            (pin
+              ? "Location saved with this address."
+              : "Optional. A pin helps the physiotherapist find this address.")}
+        </p>
+        {!demo && (
+          <>
+            <button
+              type="button"
+              className="text-link"
+              aria-describedby="lookup-privacy"
+              disabled={locating || busy}
+              onClick={() => void locate(true)}
+            >
+              <MapPin /> Fetch my area and PIN
+            </button>
+            <p id="lookup-privacy">
+              This optional lookup sends your approximate location and IP
+              address to BigDataCloud. It uses them to improve IP location
+              estimates. Use the pin alone to skip this.
+            </p>
+          </>
+        )}
+        {suggestion && (
+          <div className="vb-suggestion">
+            <strong>
+              {[
+                suggestion.area,
+                suggestion.city,
+                suggestion.state,
+                suggestion.pin,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </strong>
+            <div className="vb-address-actions">
+              <button
+                type="button"
+                className="text-link"
+                disabled={busy}
+                onClick={applyArea}
+              >
+                Use these details
+              </button>
+              <button
+                type="button"
+                className="text-link"
+                disabled={busy}
+                onClick={() => {
+                  setSuggestion(null);
+                  setPinMessage("Pin ready. Enter your address manually.");
+                }}
+              >
+                Keep my address
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
       <label>
         Address label
         <select name="label" defaultValue={initial?.label ?? "Home"}>
@@ -211,39 +322,6 @@ export function AddressForm({
             pattern=".*\S.*"
           />
         </label>
-      </div>
-      <div className="vb-pin">
-        <button
-          type="button"
-          className="text-link"
-          disabled={locating || busy}
-          onClick={locate}
-        >
-          <LocateFixed />
-          {demo
-            ? "Use a sample pin"
-            : pin
-              ? "Update location pin"
-              : "Use my current location"}
-        </button>
-        {pin && (
-          <button
-            type="button"
-            className="text-link"
-            onClick={() => {
-              setPin(null);
-              setPinMessage("");
-            }}
-          >
-            Remove pin
-          </button>
-        )}
-        <p role="status">
-          {pinMessage ||
-            (pin
-              ? "Location saved with this address."
-              : "Optional. A pin helps the physiotherapist find this address.")}
-        </p>
       </div>
       <div className="v-actions">
         <button disabled={busy || locating} className="primary">

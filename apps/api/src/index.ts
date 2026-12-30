@@ -24,7 +24,11 @@ const app = express();
 const staging = process.env.VEDAPI_STAGING === "true";
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: { connectSrc: ["'self'", "https://api.bigdatacloud.net/data/reverse-geocode-client"] },
+  },
+}));
 app.use(
   cors({
     origin: process.env.WEB_URL || "http://localhost:5173",

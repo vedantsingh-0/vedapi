@@ -36,7 +36,7 @@ async function findUserByEmail(email: string) {
     where: { email },
     include: {
       patient: { select: { id: true } },
-      physiotherapist: { select: { id: true, verificationStatus: true } },
+      physiotherapist: { select: { id: true, verificationStatus: true, isActive: true } },
     },
   });
 }
@@ -45,7 +45,7 @@ export async function register(
   input: RegisterInput,
   userAgent?: string,
   ipAddress?: string,
-): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
+): Promise<{ user: UserWithProfile; tokens: AuthTokens | null }> {
   const { name, email, phone, password, role: inputRole, clinicId } = input;
   const role = inputRole as string;
 
@@ -143,6 +143,9 @@ export async function register(
               create: {
                 clinicId: clinicId || null,
                 displayName: name,
+              qualification: input.professional?.qualification,
+              institution: input.professional?.institution,
+              licenseNumber: input.professional?.licenseNumber,
                 verificationStatus: "PENDING",
               },
             }
@@ -154,7 +157,9 @@ export async function register(
     },
   });
 
-  const tokens = await generateTokens(user, userAgent, ipAddress);
+  const tokens = user.accountStatus === "ACTIVE"
+    ? await generateTokens(user, userAgent, ipAddress)
+    : null;
 
   return {
     user: {
@@ -204,11 +209,15 @@ export async function login(
 
   if (
     user.role === "PHYSIOTHERAPIST" &&
-    user.physiotherapist?.verificationStatus !== "VERIFIED"
+    (user.accountStatus !== "ACTIVE" ||
+      user.physiotherapist?.verificationStatus !== "VERIFIED" ||
+      !user.physiotherapist.isActive)
   ) {
     throw ApiError.forbidden(
       "NOT_VERIFIED",
-      "Physiotherapist account pending verification",
+      user.physiotherapist?.verificationStatus === "REJECTED"
+        ? "This application was not approved. Contact your clinic or Vedapi."
+        : "Your physiotherapist account is awaiting approval.",
     );
   }
 
@@ -290,7 +299,7 @@ export async function refresh(
     where: { id: validation.userId },
     include: {
       patient: { select: { id: true } },
-      physiotherapist: { select: { id: true, verificationStatus: true } },
+      physiotherapist: { select: { id: true, verificationStatus: true, isActive: true } },
     },
   });
 
@@ -304,7 +313,9 @@ export async function refresh(
 
   if (
     user.role === "PHYSIOTHERAPIST" &&
-    user.physiotherapist?.verificationStatus !== "VERIFIED"
+    (user.accountStatus !== "ACTIVE" ||
+      user.physiotherapist?.verificationStatus !== "VERIFIED" ||
+      !user.physiotherapist.isActive)
   ) {
     throw ApiError.forbidden(
       "NOT_VERIFIED",

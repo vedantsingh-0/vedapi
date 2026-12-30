@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import type { AccessTokenPayload } from "../utils/tokens.js";
 import { verifyAccessToken } from "../utils/tokens.js";
 import { ApiError } from "../../../common/errors/api-error.js";
+import { prisma } from "../../../db.js";
 
 declare module "express-serve-static-core" {
   interface Request {
@@ -10,11 +11,11 @@ declare module "express-serve-static-core" {
   }
 }
 
-export function authenticate(
+export async function authenticate(
   req: Request,
   _res: Response,
   next: NextFunction,
-): void {
+): Promise<void> {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -30,6 +31,26 @@ export function authenticate(
     return;
   }
 
+  // Existing tokens must not outlive a clinician's approval or clinic assignment.
+  if (payload.role === "PHYSIOTHERAPIST") {
+    try {
+      const approved = await prisma.user.findFirst({
+        where: {
+          id: payload.sub, role: "PHYSIOTHERAPIST", clinicId: payload.clinicId,
+          accountStatus: "ACTIVE",
+          physiotherapist: { isActive: true, verificationStatus: "VERIFIED" },
+        },
+        select: { id: true },
+      });
+      if (!approved) {
+        next(ApiError.forbidden("NOT_VERIFIED", "This clinician account is not approved for access."));
+        return;
+      }
+    } catch (error) {
+      next(error);
+      return;
+    }
+  }
   req.user = payload;
   next();
 }

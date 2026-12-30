@@ -1,12 +1,18 @@
 import type { Request, Response, NextFunction } from "express";
 import { register, login, refresh, logout, logoutAll, getCurrentUser } from "../services/auth.js";
 import { ApiError } from "../../../common/errors/api-error.js";
+import { registerSchema } from "../schemas/auth.js";
 
 export async function registerController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const userAgent = req.headers["user-agent"];
     const ipAddress = req.ip || req.socket.remoteAddress;
-    const result = await register(req.body, userAgent, ipAddress);
+    const input = registerSchema.shape.body.parse(req.body);
+    const result = await register(input, userAgent, ipAddress);
+    if (!result.tokens) {
+      res.status(201).json({ message: "Application submitted for verification", user: result.user });
+      return;
+    }
 
     res.status(201).json({
       message: "Registration successful",

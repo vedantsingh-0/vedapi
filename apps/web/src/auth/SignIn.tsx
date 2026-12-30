@@ -11,7 +11,7 @@ import {
   Stethoscope,
   Gift,
 } from "lucide-react";
-import { ApiError } from "@/api/client";
+import { api, ApiError } from "@/api/client";
 import "@/visits/vedapi.css";
 import "./signin.css";
 import { dashboardFor, signInRole, type PortalRole } from "./roles";
@@ -37,12 +37,18 @@ export function SignIn({
 }: Props) {
   const [params, setParams] = useSearchParams();
   const registering = !demo && params.get("mode") === "register";
-  const role = registering ? "PATIENT" : signInRole(params.get("role"), from);
+  const role = signInRole(params.get("role"), registering ? undefined : from);
   const patient = role === "PATIENT";
+  const applying = registering && !patient;
   useEffect(() => {
     document.title =
-      "Vedapi | " + (registering ? "Create a patient account" : "Sign in");
-  }, [registering]);
+      "Vedapi | " +
+      (applying
+        ? "Physiotherapist application"
+        : registering
+          ? "Create a patient account"
+          : "Sign in");
+  }, [registering, applying]);
   const [referral, setReferral] = useState(
     params.get("ref")?.slice(0, 12).toUpperCase() ?? "",
   );
@@ -53,6 +59,7 @@ export function SignIn({
   const [reveal, setReveal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(sessionError ?? "");
+  const [submitted, setSubmitted] = useState(false);
   const home = demo ? "/login" : "/";
   function choose(next: PortalRole) {
     if (next === role && !registering) return;
@@ -61,18 +68,25 @@ export function SignIn({
     setPassword("");
     setConfirm("");
     setReveal(false);
+    setSubmitted(false);
     setError("");
   }
   function toggle() {
-    setParams(registering ? { role: "patient" } : { mode: "register" }, {
-      replace: true,
-    });
+    setParams(
+      registering
+        ? { role: role.toLowerCase() }
+        : { mode: "register", role: role.toLowerCase() },
+      {
+        replace: true,
+      },
+    );
+    setSubmitted(false);
     setError("");
     setPassword("");
     setConfirm("");
     setReveal(false);
   }
-  async function submit(e: FormEvent) {
+  async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy || demo) return;
     setError("");
@@ -90,7 +104,46 @@ export function SignIn({
     }
     setBusy(true);
     try {
-      if (registering)
+      if (applying) {
+        const data = new FormData(e.currentTarget);
+        const field = (key: string) => String(data.get(key) ?? "").trim();
+        const professional = {
+          qualification: field("qualification"),
+          institution: field("institution"),
+          licenseNumber: field("licenseNumber"),
+        };
+        if (
+          professional.qualification.length < 2 ||
+          professional.institution.length < 2 ||
+          professional.licenseNumber.length < 3
+        ) {
+          setError(
+            "Enter a qualification, institution and registration number.",
+          );
+          return;
+        }
+        const result = await api.post<{ user: { accountStatus: string } }>(
+          "/api/auth/register",
+          {
+            role: "PHYSIOTHERAPIST",
+            name: name.trim(),
+            email: email.trim(),
+            password,
+            professional,
+          },
+          false,
+        );
+        if (result.user.accountStatus !== "PENDING_VERIFICATION") {
+          setError(
+            "We couldn’t confirm your application. Contact Vedapi before trying again.",
+          );
+          return;
+        }
+        setPassword("");
+        setConfirm("");
+        setReveal(false);
+        setSubmitted(true);
+      } else if (registering)
         await registerPatient(
           name.trim(),
           email.trim(),
@@ -138,11 +191,19 @@ export function SignIn({
           </Link>
         )}
         <div className="vd-box">
-          <h1>{registering ? "Create your account" : "Welcome back"}</h1>
+          <h1>
+            {applying
+              ? "Join as a physiotherapist"
+              : registering
+                ? "Create your account"
+                : "Welcome back"}
+          </h1>
           <p>
-            {registering
-              ? "Register as a patient to book your first visit."
-              : "Choose your role to continue."}
+            {applying
+              ? "Submit your details for review. You can sign in after approval."
+              : registering
+                ? "Register as a patient to book your first visit."
+                : "Choose your role to continue."}
           </p>
           {!registering && (
             <div className="vd-roles" role="group" aria-label="Account role">
@@ -177,149 +238,197 @@ export function SignIn({
               {error}
             </p>
           )}
-          <form onSubmit={submit}>
-            <fieldset disabled={busy || demo}>
-              {registering && (
-                <label htmlFor="name">
-                  Full name
+          {applying && submitted ? (
+            <p className="vd-demo" role="status">
+              <strong>Application submitted.</strong> Contact your clinic or
+              Vedapi to arrange verification. Your account is pending approval.
+            </p>
+          ) : (
+            <form onSubmit={submit}>
+              <fieldset disabled={busy || demo}>
+                {registering && (
+                  <label htmlFor="name">
+                    Full name
+                    <span className="vd-input">
+                      <UserRound />
+                      <input
+                        id="name"
+                        name="name"
+                        autoComplete="name"
+                        minLength={2}
+                        maxLength={100}
+                        required
+                        placeholder="Your full name"
+                        value={demo ? "Meera Sharma" : name}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                    </span>
+                  </label>
+                )}
+                {applying && (
+                  <>
+                    <label>
+                      Qualification
+                      <span className="vd-input">
+                        <input
+                          name="qualification"
+                          required
+                          minLength={2}
+                          maxLength={200}
+                          placeholder="e.g. BPT"
+                        />
+                      </span>
+                    </label>
+                    <label>
+                      Institution
+                      <span className="vd-input">
+                        <input
+                          name="institution"
+                          required
+                          minLength={2}
+                          maxLength={200}
+                          placeholder="College or university"
+                        />
+                      </span>
+                    </label>
+                    <label>
+                      Professional registration number
+                      <span className="vd-input">
+                        <input
+                          name="licenseNumber"
+                          required
+                          minLength={3}
+                          maxLength={100}
+                          autoComplete="off"
+                        />
+                      </span>
+                    </label>
+                  </>
+                )}
+                <label htmlFor="email">
+                  Email address
                   <span className="vd-input">
-                    <UserRound />
+                    <Mail />
                     <input
-                      id="name"
-                      name="name"
-                      autoComplete="name"
-                      minLength={2}
-                      maxLength={100}
+                      id="email"
+                      name="email"
+                      type="email"
+                      autoComplete="username"
                       required
-                      placeholder="Your full name"
-                      value={demo ? "Meera Sharma" : name}
-                      onChange={(e) => setName(e.target.value)}
+                      placeholder="you@example.com"
+                      value={
+                        demo
+                          ? patient
+                            ? "meera@example.test"
+                            : "ananya@example.test"
+                          : email
+                      }
+                      onChange={(e) => setEmail(e.target.value)}
                     />
                   </span>
                 </label>
-              )}
-              <label htmlFor="email">
-                Email address
-                <span className="vd-input">
-                  <Mail />
-                  <input
-                    id="email"
-                    name="email"
-                    type="email"
-                    autoComplete="username"
-                    required
-                    placeholder="you@example.com"
-                    value={
-                      demo
-                        ? patient
-                          ? "meera@example.test"
-                          : "ananya@example.test"
-                        : email
-                    }
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </span>
-              </label>
-              <label htmlFor="password">
-                Password
-                <span className="vd-input">
-                  <LockKeyhole />
-                  <input
-                    id="password"
-                    name="password"
-                    required
-                    type={reveal ? "text" : "password"}
-                    autoComplete={
-                      registering ? "new-password" : "current-password"
-                    }
-                    minLength={registering ? 8 : 1}
-                    maxLength={100}
-                    value={demo ? "preview-only" : password}
-                    placeholder={
-                      registering
-                        ? "At least 8 characters"
-                        : "Enter your password"
-                    }
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="vd-eye"
-                    aria-label={reveal ? "Hide password" : "Show password"}
-                    onClick={() => setReveal(!reveal)}
-                  >
-                    {reveal ? <EyeOff /> : <Eye />}
-                  </button>
-                </span>
-              </label>
-              {registering && (
-                <label htmlFor="confirm">
-                  Confirm password
+                <label htmlFor="password">
+                  Password
                   <span className="vd-input">
                     <LockKeyhole />
                     <input
-                      id="confirm"
-                      type={reveal ? "text" : "password"}
-                      autoComplete="new-password"
+                      id="password"
+                      name="password"
                       required
-                      minLength={8}
-                      maxLength={100}
-                      value={confirm}
-                      placeholder="Repeat your password"
-                      onChange={(e) => setConfirm(e.target.value)}
-                    />
-                  </span>
-                </label>
-              )}
-              {registering && (
-                <label htmlFor="referral">
-                  Referral code (optional)
-                  <span className="vd-input">
-                    <Gift />
-                    <input
-                      id="referral"
-                      name="referralCode"
-                      value={referral}
-                      onChange={(e) =>
-                        setReferral(e.target.value.toUpperCase())
+                      type={reveal ? "text" : "password"}
+                      autoComplete={
+                        registering ? "new-password" : "current-password"
                       }
-                      placeholder="Enter your friend’s code"
-                      autoComplete="off"
-                      maxLength={12}
-                      pattern="[0-9A-F]{12}"
-                      title="Enter the 12-character code from your friend."
+                      minLength={registering ? 8 : 1}
+                      maxLength={100}
+                      value={demo ? "preview-only" : password}
+                      placeholder={
+                        registering
+                          ? "At least 8 characters"
+                          : "Enter your password"
+                      }
+                      onChange={(e) => setPassword(e.target.value)}
                     />
+                    <button
+                      type="button"
+                      className="vd-eye"
+                      aria-label={reveal ? "Hide password" : "Show password"}
+                      onClick={() => setReveal(!reveal)}
+                    >
+                      {reveal ? <EyeOff /> : <Eye />}
+                    </button>
                   </span>
                 </label>
+                {registering && (
+                  <label htmlFor="confirm">
+                    Confirm password
+                    <span className="vd-input">
+                      <LockKeyhole />
+                      <input
+                        id="confirm"
+                        type={reveal ? "text" : "password"}
+                        autoComplete="new-password"
+                        required
+                        minLength={8}
+                        maxLength={100}
+                        value={confirm}
+                        placeholder="Repeat your password"
+                        onChange={(e) => setConfirm(e.target.value)}
+                      />
+                    </span>
+                  </label>
+                )}
+                {registering && patient && (
+                  <label htmlFor="referral">
+                    Referral code (optional)
+                    <span className="vd-input">
+                      <Gift />
+                      <input
+                        id="referral"
+                        name="referralCode"
+                        value={referral}
+                        onChange={(e) =>
+                          setReferral(e.target.value.toUpperCase())
+                        }
+                        placeholder="Enter your friend’s code"
+                        autoComplete="off"
+                        maxLength={12}
+                        pattern="[0-9A-F]{12}"
+                        title="Enter the 12-character code from your friend."
+                      />
+                    </span>
+                  </label>
+                )}
+              </fieldset>
+              {demo ? (
+                <Link className="primary" to={dashboardFor(role)}>
+                  {patient ? "Open patient demo" : "Open physiotherapist demo"}
+                  <ArrowRight />
+                </Link>
+              ) : (
+                <button type="submit" className="primary" disabled={busy}>
+                  {busy
+                    ? "Please wait…"
+                    : applying
+                      ? "Submit for verification"
+                      : registering
+                        ? "Create patient account"
+                        : "Sign in"}
+                  <ArrowRight />
+                </button>
               )}
-            </fieldset>
-            {demo ? (
-              <Link className="primary" to={dashboardFor(role)}>
-                {patient ? "Open patient demo" : "Open physiotherapist demo"}
-                <ArrowRight />
-              </Link>
-            ) : (
-              <button type="submit" className="primary" disabled={busy}>
-                {busy
-                  ? "Please wait…"
-                  : registering
-                    ? "Create patient account"
-                    : "Sign in"}
-                <ArrowRight />
-              </button>
-            )}
-          </form>
-          {!demo && patient && (
+            </form>
+          )}
+          {!demo && (
             <p className="vd-switch">
               {registering ? "Already have an account?" : "New to Vedapi?"}{" "}
               <button type="button" onClick={toggle} disabled={busy}>
-                {registering ? "Sign in" : "Create a patient account"}
+                {registering
+                  ? "Sign in"
+                  : patient
+                    ? "Create a patient account"
+                    : "Create a physiotherapist account"}
               </button>
-            </p>
-          )}
-          {!demo && !patient && (
-            <p className="vd-switch">
-              Use the account provided by your clinic.
             </p>
           )}
           {demo && (

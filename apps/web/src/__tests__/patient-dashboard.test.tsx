@@ -75,7 +75,7 @@ describe("Patient dashboard", () => {
     expect(html).toContain("Awaiting confirmation");
     expect(html).toContain("2:00 AM");
   });
-  it("offers an account creation form only for patients and disables credentials in the preview", () => {
+  it("separates patient signup from clinician review and disables credentials in the preview", () => {
     const render = (url: string, demo: boolean) =>
       renderToStaticMarkup(
         <MemoryRouter initialEntries={[url]}>
@@ -97,6 +97,15 @@ describe("Patient dashboard", () => {
     expect(render("/login?role=physiotherapist", false)).not.toContain(
       "Create a patient account",
     );
+    expect(render("/login?role=physiotherapist", false)).toContain(
+      "Create a physiotherapist account",
+    );
+    const application = render("/login?mode=register&role=physiotherapist", false);
+    expect(application).toContain("Submit for verification");
+    expect(application).toContain("Professional registration number");
+    expect(application).toContain("Qualification");
+    expect(application).not.toContain("Referral code");
+    expect(physio).not.toContain("Create a physiotherapist account");
     const invite = render("/login?mode=register&ref=ab12cd34ef56", false);
     expect(invite).toContain('value="AB12CD34EF56"');
   });

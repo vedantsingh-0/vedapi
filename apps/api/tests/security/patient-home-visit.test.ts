@@ -192,6 +192,44 @@ describe("Therapist availability", () => {
   });
 });
 describe("Patient home visit flow", () => {
+  it("requires an independent clinician application and approval before granting a session", async () => {
+    const credentials = { email: run + "clinician@example.test", password: randomUUID() };
+    const applicant = {
+      ...credentials, role: "PHYSIOTHERAPIST", name: "Test applicant",
+      professional: { qualification: "BPT", institution: "Test institution", licenseNumber: run },
+    };
+    const register = (body: object) => request(app).post("/api/auth/register").send(body);
+    await register({ ...applicant, professional: undefined }).expect(400);
+    await register({ ...applicant, verificationStatus: "VERIFIED" }).expect(400);
+    await register({ ...applicant, clinicId: provider }).expect(400);
+    const signup = await register(applicant).expect(201);
+    const user = signup.body.user;
+    users.push(user.id);
+    expect(user.accountStatus).toBe("PENDING_VERIFICATION");
+    expect(signup.body).not.toHaveProperty("accessToken");
+    expect(signup.body).not.toHaveProperty("refreshToken");
+    expect(await db.refreshToken.count({ where: { userId: user.id } })).toBe(0);
+    const profile = await db.physiotherapist.findUniqueOrThrow({ where: { userId: user.id } });
+    expect(profile).toMatchObject({ ...applicant.professional, verificationStatus: "PENDING" });
+    const login = () => request(app).post("/api/auth/login").send(credentials);
+    await login().expect(403);
+    const review = (access: string, verificationStatus: string) =>
+      request(app).patch("/api/physiotherapists/" + profile.id + "/verification")
+        .set("Authorization", auth(access)).send({ verificationStatus });
+    await review(patient, "VERIFIED").expect(403);
+    await review(therapist, "VERIFIED").expect(403);
+    const admin = await person("PLATFORM_ADMIN", "reviewer");
+    await review(admin.token, "VERIFIED").expect(200);
+    const approved = await login().expect(200);
+    const myProfile = () => request(app).get("/api/physiotherapists/me")
+      .set("Authorization", auth(approved.body.accessToken));
+    await myProfile().expect(200);
+    await review(admin.token, "REJECTED").expect(200);
+    await myProfile().expect(403);
+    await login().expect(403);
+    await request(app).post("/api/auth/refresh")
+      .send({ refreshToken: approved.body.refreshToken }).expect(403);
+  });
   it("restores a patient session once and rejects old and logged-out refresh tokens", async () => {
     const signup = await request(app)
       .post("/api/auth/register")
