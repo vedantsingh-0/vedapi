@@ -12,16 +12,24 @@
  * - Never logs tokens.
  */
 
-// Staff and patient sessions never share a token. Staff sessions close with the tab.
+// Each tab owns its session. Never import the previous browser-wide login:
+// the last user to sign in may not be the user who opened this tab.
 export const staffPortal =
   typeof window !== "undefined" &&
   /^\/(staff|admin|receptionist)\/?$/i.test(window.location.pathname);
 const REFRESH_KEY = staffPortal
   ? "vedapi_staff_refresh_token"
-  : "physioflow_refresh_token";
+  : "vedapi_tab_refresh_token";
+if (typeof window !== "undefined") {
+  try {
+    window.localStorage.removeItem("physioflow_refresh_token");
+  } catch {
+    // Browsers can disallow persistent storage. It is not needed for sign-in.
+  }
+}
 export const authPath = staffPortal ? "/api/auth/staff" : "/api/auth";
 function storage() {
-  return staffPortal ? sessionStorage : localStorage;
+  return sessionStorage;
 }
 export function storedRefresh() {
   return storage().getItem(REFRESH_KEY);
@@ -79,16 +87,8 @@ export async function refreshAccessToken(): Promise<boolean> {
   const refreshToken = storage().getItem(REFRESH_KEY);
   if (!refreshToken) return false;
   if (renewing?.token === refreshToken) return renewing.promise;
-  // Read the current token inside the lock: another tab may have just rotated it.
-  const resume = () => {
-    const current = storage().getItem(REFRESH_KEY);
-    return current ? rotate(current) : Promise.resolve(false);
-  };
-  const promise = globalThis.navigator?.locks
-    ? navigator.locks
-        .request("vedapi:session:" + REFRESH_KEY, resume)
-        .then((result) => result)
-    : resume();
+  // Only coalesce refreshes in this tab. Other tabs have independent sessions.
+  const promise = rotate(refreshToken);
   renewing = { token: refreshToken, promise };
   try {
     return await promise;

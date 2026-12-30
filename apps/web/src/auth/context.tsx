@@ -1,3 +1,4 @@
+import type { PortalRole } from "./roles";
 import { AuthContext, type AuthState } from "./useAuth";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -105,16 +106,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [clear, loadMe]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    setError(null);
-    const res = await api.post<LoginResponse>(
-      authPath + "/login",
-      { email, password },
-      false, // unauthenticated
-    );
-    setTokens(res.accessToken, res.refreshToken);
-    setUser(res.user);
-  }, []);
+  const login = useCallback(
+    async (email: string, password: string, expectedRole?: PortalRole) => {
+      setError(null);
+      const res = await api.post<LoginResponse>(
+        authPath + "/login",
+        { email, password, expectedRole },
+        false, // unauthenticated
+      );
+      setTokens(res.accessToken, res.refreshToken);
+      setUser(res.user);
+    },
+    [],
+  );
 
   const registerPatient = useCallback(
     async (

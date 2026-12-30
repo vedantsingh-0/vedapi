@@ -52,3 +52,11 @@
     grid-template-columns: 1fr;
   }
 }
+.vs-reminder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.2rem;
+  margin-bottom: 1rem;
+}

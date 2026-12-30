@@ -19,7 +19,11 @@ import "./signin.css";
 import { dashboardFor, signInRole, type PortalRole } from "./roles";
 
 type Props = {
-  login: (email: string, password: string) => Promise<void>;
+  login: (
+    email: string,
+    password: string,
+    expectedRole?: PortalRole,
+  ) => Promise<void>;
   registerPatient: (
     name: string,
     email: string,
@@ -181,7 +185,7 @@ export function SignIn({
           password,
           referral.trim() || undefined,
         );
-      else await login(email.trim(), password);
+      else await login(email.trim(), password, role);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -261,6 +265,12 @@ export function SignIn({
                 Physiotherapist
               </button>
             </div>
+          )}
+          {!demo && !registering && !uploading && (
+            <p className="vd-tab-note">
+              Each tab has its own login. To use both dashboards, sign in
+              separately in each tab.
+            </p>
           )}
           {demo && (
             <p className="vd-demo">

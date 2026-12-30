@@ -1,5 +1,6 @@
 import { Navigate, useLocation } from "react-router-dom";
-import { dashboardFor } from "@/auth/roles";
+import { dashboardFor, loginFor } from "@/auth/roles";
+import { RoleNotice } from "@/auth/RoleNotice";
 import { useAuth } from "@/auth/useAuth";
 
 /** Full-page loading indicator while the session is being restored. */
@@ -34,11 +35,22 @@ export function ProtectedRoute({
 
   if (!user) {
     // Not signed in -> send to login, remembering where they wanted to go.
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    const destination =
+      role === "PATIENT" || role === "PHYSIOTHERAPIST"
+        ? loginFor(role)
+        : "/login";
+    return (
+      <Navigate to={destination} replace state={{ from: location.pathname }} />
+    );
   }
 
   if (role && user.role !== role) {
-    // Authenticated but wrong role -> send to the dashboard (no privilege leak).
+    if (
+      (role === "PATIENT" || role === "PHYSIOTHERAPIST") &&
+      (user.role === "PATIENT" || user.role === "PHYSIOTHERAPIST")
+    ) {
+      return <RoleNotice current={user.role} requested={role} />;
+    }
     return <Navigate to={dashboardFor(user.role)} replace />;
   }
 

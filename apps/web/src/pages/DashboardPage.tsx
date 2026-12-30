@@ -9,6 +9,7 @@ export default function DashboardPage() {
   if (!user) return null;
   return (
     <Workspace
+      key={user.id}
       user={user}
       gateway={live}
       onExit={() => {

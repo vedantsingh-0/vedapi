@@ -149,7 +149,7 @@ describe("Patient dashboard", () => {
 describe("Session refresh", () => {
   function stub() {
     const storage = new Map<string, string>();
-    vi.stubGlobal("localStorage", {
+    vi.stubGlobal("sessionStorage", {
       getItem: (k: string) => storage.get(k) ?? null,
       setItem: (k: string, v: string) => storage.set(k, v),
       removeItem: (k: string) => storage.delete(k),
@@ -179,7 +179,7 @@ describe("Session refresh", () => {
       await expect(refreshAccessToken()).rejects.toMatchObject({
         code: "SESSION_RETRY",
       });
-      expect(storage.get("physioflow_refresh_token")).toBe("refresh");
+      expect(storage.get("vedapi_tab_refresh_token")).toBe("refresh");
     }
     expect(await refreshAccessToken()).toBe(true);
   });

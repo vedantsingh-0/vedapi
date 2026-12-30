@@ -1,31 +1,58 @@
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
-import { services, type Service } from "@/visits/api";
+import {
+  lookup,
+  readiness,
+  treatments,
+  zones,
+  type Setup,
+} from "./visit-settings";
 import { pilotLocalities } from "@/visits/localities";
-import { message } from "./gateway";
+import { message, type Gateway } from "./gateway";
 import "./setup.css";
 
-type Setting = { id: string; isActive: boolean };
-type Area = Setting & { name: string };
-type Setup = {
-  catalog: Service[];
-  selected: (Setting & { serviceId: string })[];
-  areas: Area[];
-};
-const treatments = "/api/services/me/services";
-const zones = "/api/service-areas";
-async function lookup(): Promise<Setup> {
-  const [catalog, own, areas] = await Promise.all([
-    services(),
-    api.get<{ services: Setup["selected"] }>(treatments),
-    api.get<{ serviceAreas: Area[] }>(zones),
-  ]);
-  return {
-    catalog: catalog.services,
-    selected: own.services,
-    areas: areas.serviceAreas,
-  };
+export function SetupReminder({
+  gateway,
+  open,
+}: {
+  gateway: Gateway;
+  open: () => void;
+}) {
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    let active = true;
+    Promise.all([lookup(), gateway.hours()])
+      .then(([setup, hours]) => {
+        if (!active) return;
+        const { missing } = readiness(
+          setup,
+          hours.some((h) => h.isActive),
+        );
+        setNotice(
+          missing.length
+            ? "Home visits are off. Add " +
+                missing.join(" and ") +
+                " to appear in patient searches."
+            : "",
+        );
+      })
+      .catch(() => {
+        if (active) setNotice("Couldn’t check your home visit settings.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [gateway]);
+  return notice ? (
+    <div className="vs-status vs-reminder" role="status">
+      <span>{notice}</span>
+      <button className="ws-link" type="button" onClick={open}>
+        Open availability
+      </button>
+    </div>
+  ) : null;
 }
+
 export function VisitSetup({ hasHours }: { hasHours: boolean }) {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [error, setError] = useState("");
@@ -73,16 +100,8 @@ export function VisitSetup({ hasHours }: { hasHours: boolean }) {
       setBusy(false);
     }
   }
-  const offers = setup?.catalog.filter((s) =>
-    setup.selected.some((p) => p.serviceId === s.id && p.isActive),
-  );
-  const coverage = setup?.areas.filter((a) => a.isActive);
+  const { offers, coverage, missing } = readiness(setup, hasHours);
   const existing = coverage?.filter((a) => !a.name.startsWith("Varanasi: "));
-  const missing = [
-    !offers?.length && "treatments",
-    !coverage?.length && "service areas",
-    !hasHours && "weekly hours",
-  ].filter(Boolean);
   return (
     <section className="ws-panel vs-panel">
       <h2>Home visit setup</h2>
@@ -109,6 +128,11 @@ export function VisitSetup({ hasHours }: { hasHours: boolean }) {
               : missing.length
                 ? "Still needed: " + missing.join(", ") + "."
                 : "Home visits enabled during your weekly hours."}
+          </p>
+          <p className="ws-muted">
+            Select the treatments you offer and the areas you visit. Changes
+            save automatically. Patients can find you only for those treatments
+            and areas.
           </p>
           <div className="vs-grid">
             <fieldset disabled={busy}>

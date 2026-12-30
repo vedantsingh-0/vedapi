@@ -1,11 +1,16 @@
 import { createContext, useContext } from "react";
 import type { AuthUser } from "./context";
+import type { PortalRole } from "./roles";
 
 export interface AuthState {
   user: AuthUser | null;
   loading: boolean;
   error: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (
+    email: string,
+    password: string,
+    expectedRole?: PortalRole,
+  ) => Promise<void>;
   registerPatient: (
     name: string,
     email: string,

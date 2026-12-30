@@ -318,7 +318,18 @@ describe("Patient home visit flow", () => {
         reviewedAt: profile.updatedAt.toISOString(),
       })
       .expect(409);
-    const approved = await login().expect(200);
+    await request(app)
+      .post("/api/auth/login")
+      .send({ ...credentials, expectedRole: "PATIENT" })
+      .expect(403)
+      .expect(({ body }) => {
+        expect(body.error.code).toBe("ROLE_MISMATCH");
+        expect(body).not.toHaveProperty("refreshToken");
+      });
+    const approved = await request(app)
+      .post("/api/auth/login")
+      .send({ ...credentials, expectedRole: "PHYSIOTHERAPIST" })
+      .expect(200);
     const myProfile = () =>
       request(app)
         .get("/api/physiotherapists/me")
@@ -757,9 +768,14 @@ describe("Patient home visit flow", () => {
       });
     expect(signup.status).toBe(201);
     users.push(signup.body.user.id);
+    const credentials = { email: run + "new@example.test", password };
+    await request(app)
+      .post("/api/auth/login")
+      .send({ ...credentials, expectedRole: "PHYSIOTHERAPIST" })
+      .expect(403);
     const login = await request(app)
       .post("/api/auth/login")
-      .send({ email: run + "new@example.test", password })
+      .send({ ...credentials, expectedRole: "PATIENT" })
       .expect(200);
     const token = login.body.accessToken;
     const me = await request(app)

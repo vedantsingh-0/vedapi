@@ -40,6 +40,7 @@ import { Directory, Profile } from "./Directory";
 import { VisitDetails } from "./VisitDetails";
 import Today from "./Today";
 import Availability from "./Availability";
+import { SetupReminder } from "./VisitSetup";
 import "./workspace.css";
 
 const navigation = [
@@ -331,6 +332,12 @@ export function Workspace({
                 Try again
               </button>
             </div>
+          )}
+          {section === "Dashboard" && !demo && (
+            <SetupReminder
+              gateway={gateway}
+              open={() => navigate("Availability")}
+            />
           )}
           {section === "Dashboard" && trip && (
             <TripBanner

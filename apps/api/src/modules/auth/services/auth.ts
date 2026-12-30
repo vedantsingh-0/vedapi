@@ -227,6 +227,14 @@ export async function login(
     );
   }
 
+  // A role choice only narrows access. Never use it to assign a role.
+  if (input.expectedRole && user.role !== input.expectedRole) {
+    throw ApiError.forbidden(
+      "ROLE_MISMATCH",
+      "This account uses a different role. Select the correct role and sign in again.",
+    );
+  }
+
   if (user.accountStatus === "SUSPENDED") {
     throw ApiError.forbidden("ACCOUNT_SUSPENDED", "Account has been suspended");
   }
