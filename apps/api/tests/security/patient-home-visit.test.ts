@@ -388,6 +388,132 @@ describe("Patient home visit flow", () => {
     await upload(credentials.password).expect(409);
     await request(app).post("/api/auth/login").send(credentials).expect(403);
   });
+  it("accepts a roll number and academic result for review, not for practice", async () => {
+    const credentials = {
+      email: run + "graduate@example.test",
+      password: randomUUID(),
+    };
+    const doc = {
+      mime: "application/pdf",
+      data: Buffer.from("%PDF-1.4\nTest result").toString("base64"),
+    };
+    const professional = {
+      qualification: "BPT",
+      institution: "Test university",
+      rollNumber: "BPT-TEST-002",
+      documents: { qualification: doc },
+    };
+    const apply = (data: object) =>
+      request(app)
+        .post("/api/auth/register")
+        .send({
+          ...credentials,
+          name: "Graduate",
+          role: "PHYSIOTHERAPIST",
+          professional: data,
+        });
+    await apply({ ...professional, rollNumber: undefined }).expect(400);
+    await apply({ ...professional, documents: {} }).expect(400);
+    await apply({ ...professional, licenseNumber: "BPT-TEST-002" }).expect(400);
+    const signup = await apply(professional).expect(201);
+    const user = signup.body.user;
+    users.push(user.id);
+    expect(user.accountStatus).toBe("PENDING_VERIFICATION");
+    expect(signup.body).not.toHaveProperty("accessToken");
+    const id = user.physiotherapist.id;
+    const profile = await db.physiotherapist.findUniqueOrThrow({
+      where: { id },
+    });
+    expect(profile.licenseNumber).toBeNull();
+    const result = await db.professionalDocument.findFirstOrThrow({
+      where: { physiotherapistId: id },
+    });
+    expect(
+      result.encryptedRollNumber?.includes(
+        Buffer.from(professional.rollNumber),
+      ),
+    ).toBe(false);
+    const admin = await person("PLATFORM_ADMIN", "gradAdmin");
+    const path = "/api/physiotherapists/" + id;
+    const docs = () =>
+      request(app)
+        .get(path + "/documents")
+        .set("Authorization", auth(admin.token));
+    const review = () =>
+      request(app)
+        .patch(path + "/verification")
+        .set("Authorization", auth(admin.token))
+        .send({ verificationStatus: "VERIFIED", documentsChecked: true });
+    const queue = await request(app)
+      .get("/api/physiotherapists?name=Graduate")
+      .set("Authorization", auth(admin.token))
+      .expect(200);
+    expect(JSON.stringify(queue.body)).not.toContain(professional.rollNumber);
+    expect((await docs().expect(200)).body.documents[0]).toMatchObject({
+      kind: "QUALIFICATION",
+      rollNumber: professional.rollNumber,
+      ...doc,
+    });
+    await review().expect(400);
+    await request(app).post("/api/auth/login").send(credentials).expect(403);
+    const submit = (number?: string) =>
+      request(app)
+        .post("/api/auth/pending-documents")
+        .send({
+          ...credentials,
+          licenseNumber: number,
+          documents: { registration: doc },
+        });
+    await submit().expect(400);
+    await submit(run + "-PRO").expect(201);
+    await submit(run + "-PRO").expect(409);
+    expect((await docs().expect(200)).body.documents).toHaveLength(2);
+    await request(app).post("/api/auth/login").send(credentials).expect(403);
+    await review().expect(200);
+    await request(app).post("/api/auth/login").send(credentials).expect(200);
+  });
+  it("keeps care and staff sign-in and refresh sessions separate", async () => {
+    const credentials = {
+      email: run + "stafflogin@example.test",
+      password: randomUUID(),
+    };
+    const admin = await db.user.create({
+      data: {
+        email: credentials.email,
+        name: "Staff login",
+        passwordHash: await (
+          await import("bcryptjs")
+        ).default.hash(credentials.password, 4),
+        role: "PLATFORM_ADMIN",
+        accountStatus: "ACTIVE",
+      },
+    });
+    users.push(admin.id);
+    const login = (portal: string) =>
+      request(app)
+        .post("/api/auth/" + portal + "login")
+        .send(credentials);
+    await login("").expect(401);
+    const staff = await login("staff/").expect(200);
+    const refresh = (portal: string, token: string) =>
+      request(app)
+        .post("/api/auth/" + portal + "refresh")
+        .send({ refreshToken: token });
+    await refresh("", staff.body.refreshToken).expect(401);
+    await refresh("staff/", staff.body.refreshToken).expect(200);
+    const care = {
+      email: run + "carelogin@example.test",
+      password: randomUUID(),
+    };
+    const patientLogin = await request(app)
+      .post("/api/auth/register")
+      .send({ ...care, name: "Care login", role: "PATIENT" })
+      .expect(201);
+    users.push(patientLogin.body.user.id);
+    await request(app).post("/api/auth/staff/login").send(care).expect(401);
+    await refresh("staff/", patientLogin.body.refreshToken).expect(401);
+    await refresh("", patientLogin.body.refreshToken).expect(200);
+  });
   it("only allows active platform admins to see aggregate totals and applications", async () => {
     const admin = await person("PLATFORM_ADMIN", "owner");
     const overview = (token: string) =>

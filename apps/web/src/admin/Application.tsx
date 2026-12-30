@@ -38,10 +38,15 @@ export function Application({
   done: (text: string) => void;
 }) {
   const [files, setFiles] =
-    useState<{ kind: string; mime: string; data: string }[]>();
+    useState<
+      { kind: string; mime: string; data: string; rollNumber?: string }[]
+    >();
   const [opened, setOpened] = useState<string[]>([]);
   const hasCertificate = profile.documents?.some(
     (d) => d.kind === "REGISTRATION",
+  );
+  const hasAcademic = profile.documents?.some(
+    (d) => d.kind === "QUALIFICATION",
   );
   const reviewed =
     !!files?.some((d) => d.kind === "REGISTRATION") &&
@@ -51,7 +56,12 @@ export function Application({
     setBusy(true);
     try {
       const result = await api.get<{
-        documents: { kind: string; mime: string; data: string }[];
+        documents: {
+          kind: string;
+          mime: string;
+          data: string;
+          rollNumber?: string;
+        }[];
       }>(
         "/api/physiotherapists/" +
           encodeURIComponent(profile.id) +
@@ -185,64 +195,77 @@ export function Application({
       ) : (
         <>
           <h3>Submitted certificates</h3>
-          {!hasCertificate ? (
+          {!hasCertificate && (
             <p role="alert">
               No registration certificate on file. Ask the applicant to use “Add
               a missing certificate” on the physiotherapist sign-in page.
             </p>
-          ) : !files ? (
-            <button
-              type="button"
-              className="admin-link"
-              disabled={busy}
-              onClick={() => void viewDocuments()}
-            >
-              Review certificates ({profile.documents?.length})
-            </button>
-          ) : (
-            <div className="ad-certificates">
-              {files.map((f) => {
-                const label =
-                  f.kind === "REGISTRATION"
-                    ? "Registration certificate"
-                    : "Qualification certificate";
-                const pdf = f.mime === "application/pdf";
-                const uri = "data:" + f.mime + ";base64," + f.data;
-                return (
-                  <div key={f.kind}>
-                    <strong>{label}</strong>
-                    {pdf ? (
-                      <a
-                        className="admin-link"
-                        download={f.kind + ".pdf"}
-                        href={uri}
-                        onClick={() =>
-                          setOpened((current) => [...current, f.kind])
-                        }
-                      >
-                        Download PDF to check
-                      </a>
-                    ) : (
-                      <img
-                        alt={label}
-                        src={uri}
-                        onLoad={() =>
-                          setOpened((current) => [...current, f.kind])
-                        }
-                        onError={() =>
-                          setMessage(
-                            "Cannot display the certificate. Ask the applicant for a valid file.",
-                          )
-                        }
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
           )}
+          {(hasCertificate || hasAcademic) &&
+            (!files ? (
+              <button
+                type="button"
+                className="admin-link"
+                disabled={busy}
+                onClick={() => void viewDocuments()}
+              >
+                Review certificates ({profile.documents?.length})
+              </button>
+            ) : (
+              <div className="ad-certificates">
+                {files.map((f) => {
+                  const label =
+                    f.kind === "REGISTRATION"
+                      ? "Registration certificate"
+                      : "Qualification certificate";
+                  const pdf = f.mime === "application/pdf";
+                  const uri = "data:" + f.mime + ";base64," + f.data;
+                  return (
+                    <div key={f.kind}>
+                      <strong>
+                        {f.rollNumber
+                          ? "Final result or degree certificate"
+                          : label}
+                      </strong>
+                      {f.rollNumber && (
+                        <p>University roll number: {f.rollNumber}</p>
+                      )}
+                      {pdf ? (
+                        <a
+                          className="admin-link"
+                          download={f.kind + ".pdf"}
+                          href={uri}
+                          onClick={() =>
+                            setOpened((current) => [...current, f.kind])
+                          }
+                        >
+                          Download PDF to check
+                        </a>
+                      ) : (
+                        <img
+                          alt={label}
+                          src={uri}
+                          onLoad={() =>
+                            setOpened((current) => [...current, f.kind])
+                          }
+                          onError={() =>
+                            setMessage(
+                              "Cannot display the certificate. Ask the applicant for a valid file.",
+                            )
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
           {!complete ? (
-            <p role="alert">Missing credentials. Approval is unavailable.</p>
+            <p role="alert">
+              {!profile.licenseNumber
+                ? "Registration pending. Review the academic result, but do not approve until registration is verified."
+                : "Missing credentials. Approval is unavailable."}
+            </p>
           ) : (
             <label className="ad-check">
               <input
@@ -251,8 +274,8 @@ export function Application({
                 disabled={busy || !reviewed}
                 onChange={(e) => setChecked(e.target.checked)}
               />
-              I checked the qualification and registration against the original
-              credentials.
+              I checked the qualification and verified the registration against
+              the issuing authority’s records.
             </label>
           )}
           <label className="ad-note">

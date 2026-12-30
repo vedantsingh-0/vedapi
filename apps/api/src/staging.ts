@@ -60,6 +60,7 @@ export function stagingWeb(app: Express) {
       "/patient/dashboard",
       "/visits",
       "/dashboard",
+      "/staff",
       "/admin",
       "/receptionist",
     ],

@@ -9,6 +9,7 @@ import { callTime, halfHours, visitPrice, clinicPrice } from "@/intro/api";
 import { distance, formatDistance } from "@/tracking/api";
 import { minutesFor, clinicText } from "@/visits/api";
 import { AddressForm, CoverageNotice } from "@/visits/BookingForm";
+import { DocumentFields } from "@/auth/Documents";
 import { SignIn } from "@/auth/SignIn";
 import { clearTokens, refreshAccessToken, setTokens } from "@/api/client";
 
@@ -88,6 +89,12 @@ describe("Patient dashboard", () => {
       );
     expect(render("/login?mode=register", false)).toContain("Confirm password");
     expect(render("/login", false)).toContain("current-password");
+    for (const role of ["patient", "physiotherapist"]) {
+      const login = render("/login?role=" + role, false);
+      expect(login).not.toContain('href="/admin"');
+      expect(login).not.toContain('href="/receptionist"');
+      expect(login).not.toContain('href="/staff"');
+    }
     const preview = render("/login", true);
     expect(preview).toContain("fieldset disabled");
     expect(preview).toContain("Open patient demo");
@@ -106,6 +113,13 @@ describe("Patient dashboard", () => {
     );
     expect(application).toContain("Submit for verification");
     expect(application).toContain("Professional registration number");
+    expect(application).toContain("optional to apply");
+    const academic = renderToStaticMarkup(
+      <DocumentFields academic uploading={false} change={vi.fn()} />,
+    );
+    expect(academic).toContain("University roll number");
+    expect(academic).toContain("Final BPT result");
+    expect(academic).not.toContain('name="licenseNumber"');
     expect(application).toContain("Qualification");
     expect(application).toContain("Registration certificate");
     const missing = render("/login?role=physiotherapist&mode=documents", false);

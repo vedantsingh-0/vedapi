@@ -11,6 +11,7 @@ function App() {
     <Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/receptionist" element={<AdminPage reception />} />
+      <Route path="/staff" element={<AdminPage staff />} />
       <Route path="/admin" element={<AdminPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/patient" element={<Navigate to="/visits" replace />} />

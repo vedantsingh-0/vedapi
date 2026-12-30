@@ -1,16 +1,32 @@
 import type { Request, Response, NextFunction } from "express";
-import { register, login, refresh, logout, logoutAll, getCurrentUser } from "../services/auth.js";
+import {
+  register,
+  login,
+  refresh,
+  logout,
+  logoutAll,
+  getCurrentUser,
+} from "../services/auth.js";
 import { ApiError } from "../../../common/errors/api-error.js";
 import { registerSchema } from "../schemas/auth.js";
 
-export async function registerController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function registerController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const userAgent = req.headers["user-agent"];
     const ipAddress = req.ip || req.socket.remoteAddress;
     const input = registerSchema.shape.body.parse(req.body);
     const result = await register(input, userAgent, ipAddress);
     if (!result.tokens) {
-      res.status(201).json({ message: "Application submitted for verification", user: result.user });
+      res
+        .status(201)
+        .json({
+          message: "Application submitted for verification",
+          user: result.user,
+        });
       return;
     }
 
@@ -25,11 +41,20 @@ export async function registerController(req: Request, res: Response, next: Next
   }
 }
 
-export async function loginController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function loginController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const userAgent = req.headers["user-agent"];
     const ipAddress = req.ip || req.socket.remoteAddress;
-    const result = await login(req.body, userAgent, ipAddress);
+    const result = await login(
+      req.body,
+      userAgent,
+      ipAddress,
+      req.path === "/staff/login",
+    );
 
     res.json({
       message: "Login successful",
@@ -42,11 +67,20 @@ export async function loginController(req: Request, res: Response, next: NextFun
   }
 }
 
-export async function refreshController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function refreshController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const userAgent = req.headers["user-agent"];
     const ipAddress = req.ip || req.socket.remoteAddress;
-    const tokens = await refresh(req.body.refreshToken, userAgent, ipAddress);
+    const tokens = await refresh(
+      req.body.refreshToken,
+      userAgent,
+      ipAddress,
+      req.path === "/staff/refresh",
+    );
 
     res.json({
       message: "Token refreshed",
@@ -58,7 +92,11 @@ export async function refreshController(req: Request, res: Response, next: NextF
   }
 }
 
-export async function logoutController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function logoutController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     await logout(req.body.refreshToken);
     res.json({ message: "Logged out successfully" });
@@ -67,7 +105,11 @@ export async function logoutController(req: Request, res: Response, next: NextFu
   }
 }
 
-export async function logoutAllController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function logoutAllController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     if (!req.user) {
       throw ApiError.unauthorized("UNAUTHORIZED", "Authentication required");
@@ -79,7 +121,11 @@ export async function logoutAllController(req: Request, res: Response, next: Nex
   }
 }
 
-export async function meController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function meController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     if (!req.user) {
       throw ApiError.unauthorized("UNAUTHORIZED", "Authentication required");

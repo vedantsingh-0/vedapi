@@ -24,9 +24,22 @@ export const registerSchema = z.object({
           documents: documentsSchema,
           qualification: z.string().trim().min(2).max(200),
           institution: z.string().trim().min(2).max(200),
-          licenseNumber: z.string().trim().min(3).max(100),
+          licenseNumber: z.string().trim().min(3).max(100).optional(),
+          rollNumber: z.string().trim().min(2).max(80).optional(),
         })
         .strict()
+        .refine(
+          (p) =>
+            p.licenseNumber
+              ? !!p.documents.registration && !p.rollNumber
+              : !p.documents.registration &&
+                !!p.rollNumber &&
+                !!p.documents.qualification,
+          {
+            message:
+              "Submit your registration number and certificate, or a university roll number and final result.",
+          },
+        )
         .optional(),
     })
     .strict()

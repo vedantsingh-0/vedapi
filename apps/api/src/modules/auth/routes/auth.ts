@@ -27,6 +27,8 @@ router.post("/pending-documents", (req, res, next) => {
     )
     .catch(next);
 });
+router.post("/staff/login", validate(loginSchema), loginController);
+router.post("/staff/refresh", validate(refreshSchema), refreshController);
 router.post("/login", validate(loginSchema), loginController);
 router.post("/refresh", validate(refreshSchema), refreshController);
 router.post("/logout", validate(logoutSchema), logoutController);

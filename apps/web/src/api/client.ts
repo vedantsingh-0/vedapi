@@ -12,7 +12,20 @@
  * - Never logs tokens.
  */
 
-const REFRESH_KEY = "physioflow_refresh_token";
+// Staff and patient sessions never share a token. Staff sessions close with the tab.
+export const staffPortal =
+  typeof window !== "undefined" &&
+  /^\/(staff|admin|receptionist)\/?$/i.test(window.location.pathname);
+const REFRESH_KEY = staffPortal
+  ? "vedapi_staff_refresh_token"
+  : "physioflow_refresh_token";
+export const authPath = staffPortal ? "/api/auth/staff" : "/api/auth";
+function storage() {
+  return staffPortal ? sessionStorage : localStorage;
+}
+export function storedRefresh() {
+  return storage().getItem(REFRESH_KEY);
+}
 
 /** In-memory access token (not persisted to avoid exposing it on disk/XSS reads). */
 let accessToken: string | null = null;
@@ -37,7 +50,7 @@ export class ApiError extends Error {
 }
 
 function persistRefresh(refreshToken: string): void {
-  localStorage.setItem(REFRESH_KEY, refreshToken);
+  storage().setItem(REFRESH_KEY, refreshToken);
 }
 
 export function setTokens(access: string, refresh: string): void {
@@ -47,12 +60,12 @@ export function setTokens(access: string, refresh: string): void {
 
 export function clearTokens(): void {
   accessToken = null;
-  localStorage.removeItem(REFRESH_KEY);
+  storage().removeItem(REFRESH_KEY);
 }
 
 /** True when a refresh token is present (used to decide if a session exists). */
 export function hasStoredSession(): boolean {
-  return localStorage.getItem(REFRESH_KEY) !== null;
+  return storage().getItem(REFRESH_KEY) !== null;
 }
 
 /**
@@ -63,16 +76,18 @@ export function hasStoredSession(): boolean {
  * Returns false for a revoked session; transient failures can be retried.
  */
 export async function refreshAccessToken(): Promise<boolean> {
-  const refreshToken = localStorage.getItem(REFRESH_KEY);
+  const refreshToken = storage().getItem(REFRESH_KEY);
   if (!refreshToken) return false;
   if (renewing?.token === refreshToken) return renewing.promise;
   // Read the current token inside the lock: another tab may have just rotated it.
   const resume = () => {
-    const current = localStorage.getItem(REFRESH_KEY);
+    const current = storage().getItem(REFRESH_KEY);
     return current ? rotate(current) : Promise.resolve(false);
   };
   const promise = globalThis.navigator?.locks
-    ? navigator.locks.request("vedapi:session", resume).then((result) => result)
+    ? navigator.locks
+        .request("vedapi:session:" + REFRESH_KEY, resume)
+        .then((result) => result)
     : resume();
   renewing = { token: refreshToken, promise };
   try {
@@ -83,7 +98,7 @@ export async function refreshAccessToken(): Promise<boolean> {
 }
 async function rotate(refreshToken: string): Promise<boolean> {
   try {
-    const res = await fetch("/api/auth/refresh", {
+    const res = await fetch(authPath + "/refresh", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken }),
@@ -109,7 +124,7 @@ async function rotate(refreshToken: string): Promise<boolean> {
     if (!res.ok || !data.accessToken || !data.refreshToken) throw new Error();
 
     // A response that arrived after sign-out or a different sign-in must not restore the old account.
-    if (localStorage.getItem(REFRESH_KEY) !== refreshToken) return false;
+    if (storage().getItem(REFRESH_KEY) !== refreshToken) return false;
     accessToken = data.accessToken;
     persistRefresh(data.refreshToken);
     return true;
@@ -153,10 +168,10 @@ async function request<T>(
   if (res.status === 401 && !isRetry && (options.auth ?? true)) {
     if (original !== accessToken && accessToken)
       return request<T>(path, options, true);
-    const stored = localStorage.getItem(REFRESH_KEY);
+    const stored = storage().getItem(REFRESH_KEY);
     const refreshed = await refreshAccessToken();
     if (refreshed) return request<T>(path, options, true);
-    if (stored === localStorage.getItem(REFRESH_KEY)) {
+    if (stored === storage().getItem(REFRESH_KEY)) {
       clearTokens();
       window.dispatchEvent(new Event("vedapi:session-expired"));
     }

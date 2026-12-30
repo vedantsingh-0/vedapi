@@ -615,6 +615,7 @@ model ProfessionalDocument {
   kind              String
   mime              String
   encrypted         Bytes
+  encryptedRollNumber Bytes?
   createdAt         DateTime @default(now())
   physiotherapist   Physiotherapist @relation(fields: [physiotherapistId], references: [id], onDelete: Cascade)
 

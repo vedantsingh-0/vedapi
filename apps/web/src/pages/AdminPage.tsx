@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, LockKeyhole, Mail, LogOut } from "lucide-react";
 import { useAuth } from "@/auth/useAuth";
 import { dashboardFor } from "@/auth/roles";
@@ -14,17 +14,21 @@ import "@/admin/admin.css";
 
 export default function AdminPage({
   reception = false,
+  staff = false,
 }: {
   reception?: boolean;
+  staff?: boolean;
 }) {
   const { user, loading, login, logout, error } = useAuth();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   useEffect(() => {
-    document.title = reception
-      ? "Vedapi | Receptionist"
-      : "Vedapi | Administration";
-  }, [reception]);
+    document.title = staff
+      ? "Vedapi | Staff"
+      : reception
+        ? "Vedapi | Receptionist"
+        : "Vedapi | Administration";
+  }, [reception, staff]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,6 +61,8 @@ export default function AdminPage({
     }
   }
   if (loading) return <Loading label="Restoring session…" />;
+  if (staff && user && ["RECEPTIONIST", "PLATFORM_ADMIN"].includes(user.role))
+    return <Navigate to={dashboardFor(user.role)} replace />;
   if (
     reception &&
     user &&
@@ -79,7 +85,15 @@ export default function AdminPage({
       <section className="vd-photo">
         <Brand />
         <div className="vd-line">
-          {reception ? (
+          {staff ? (
+            <>
+              <h2>Staff workspace</h2>
+              <p>
+                Use your assigned account to manage applications or patient
+                callbacks.
+              </p>
+            </>
+          ) : reception ? (
             <>
               <h2>Intro calls</h2>
               <p>
@@ -102,15 +116,14 @@ export default function AdminPage({
         </div>
       </section>
       <section className="vd-right">
-        <Link
-          className="vd-back"
-          to={user ? dashboardFor(user.role) : "/login"}
-        >
+        <a className="vd-back" href={user ? dashboardFor(user.role) : "/login"}>
           <ArrowLeft />
           {user ? "Back to my dashboard" : "Patient or physiotherapist sign in"}
-        </Link>
+        </a>
         <div className="vd-box">
-          <h1>{reception ? "Receptionist" : "Admin"} sign in</h1>
+          <h1>
+            {staff ? "Staff" : reception ? "Receptionist" : "Admin"} sign in
+          </h1>
           {user ? (
             <>
               <p>
@@ -130,7 +143,9 @@ export default function AdminPage({
             <>
               <p>
                 Use your Vedapi{" "}
-                {reception ? "receptionist or administrator" : "administrator"}{" "}
+                {reception || staff
+                  ? "receptionist or administrator"
+                  : "administrator"}{" "}
                 account.
               </p>
               <form onSubmit={submit}>

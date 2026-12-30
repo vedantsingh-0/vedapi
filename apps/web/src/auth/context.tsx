@@ -2,6 +2,8 @@ import { AuthContext, type AuthState } from "./useAuth";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
+  authPath,
+  storedRefresh,
   clearTokens,
   hasStoredSession,
   refreshAccessToken,
@@ -106,7 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     setError(null);
     const res = await api.post<LoginResponse>(
-      "/api/auth/login",
+      authPath + "/login",
       { email, password },
       false, // unauthenticated
     );
@@ -134,7 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    const stored = localStorage.getItem("physioflow_refresh_token");
+    const stored = storedRefresh();
     clear();
     try {
       await api.post("/api/auth/logout", { refreshToken: stored }, false);

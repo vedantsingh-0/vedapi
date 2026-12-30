@@ -52,12 +52,16 @@ const render = (current: AuthUser | null, url = "/admin") =>
           registerPatient: vi.fn(),
         }}
       >
-        <AdminPage reception={url === "/receptionist"} />
+        <AdminPage
+          staff={url === "/staff"}
+          reception={url === "/receptionist"}
+        />
       </AuthContext.Provider>
     </MemoryRouter>,
   );
 it("keeps the admin desk separate from other roles and public signup", () => {
   expect(render(null)).toContain("Admin sign in");
+  expect(render(null, "/staff")).toContain("Staff sign in");
   expect(render(null)).not.toContain("Create an account");
   for (const role of ["PATIENT", "PHYSIOTHERAPIST", "CLINIC_ADMIN"]) {
     const html = render({ ...user, role });
@@ -107,6 +111,19 @@ it("shows the professional number, while withholding the internal ID until appro
   expect(pending).toContain("I checked the qualification");
   expect(pending).toContain("disabled");
   expect(pending).toContain("No registration certificate on file");
+  const graduate = renderToStaticMarkup(
+    <Application
+      profile={{
+        ...profile,
+        licenseNumber: null,
+        documents: [{ kind: "QUALIFICATION" }],
+      }}
+      done={vi.fn()}
+    />,
+  );
+  expect(graduate).toContain("Registration pending");
+  expect(graduate).toContain("Review certificates");
+  expect(graduate).toContain("disabled");
   expect(
     renderToStaticMarkup(
       <Application

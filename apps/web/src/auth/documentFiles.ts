@@ -6,7 +6,7 @@ async function read(file: FormDataEntryValue | null, required: boolean) {
       throw new ApiError(
         400,
         "DOCUMENT_REQUIRED",
-        "Attach your registration certificate.",
+        "Attach the required document.",
       );
     return;
   }
@@ -31,9 +31,11 @@ async function read(file: FormDataEntryValue | null, required: boolean) {
   });
   return { mime: file.type, data };
 }
-export async function documents(data: FormData) {
+export async function documents(data: FormData, academic = false) {
   return {
-    registration: await read(data.get("registration"), true),
-    qualification: await read(data.get("degree"), false),
+    registration: academic
+      ? undefined
+      : await read(data.get("registration"), true),
+    qualification: await read(data.get("degree"), academic),
   };
 }

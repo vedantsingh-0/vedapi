@@ -55,6 +55,7 @@ export function SignIn({
   const [referral, setReferral] = useState(
     params.get("ref")?.slice(0, 12).toUpperCase() ?? "",
   );
+  const [academic, setAcademic] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -71,6 +72,7 @@ export function SignIn({
     setPassword("");
     setConfirm("");
     setReveal(false);
+    setAcademic(false);
     setSubmitted(false);
     setError("");
   }
@@ -83,6 +85,7 @@ export function SignIn({
         replace: true,
       },
     );
+    setAcademic(false);
     setSubmitted(false);
     setError("");
     setPassword("");
@@ -108,10 +111,16 @@ export function SignIn({
     setBusy(true);
     try {
       if (uploading) {
-        const files = await documents(new FormData(e.currentTarget));
+        const form = new FormData(e.currentTarget);
+        const files = await documents(form);
         await api.post(
           "/api/auth/pending-documents",
-          { email: email.trim(), password, documents: files },
+          {
+            email: email.trim(),
+            password,
+            licenseNumber: String(form.get("licenseNumber")).trim(),
+            documents: files,
+          },
           false,
         );
         setPassword("");
@@ -123,15 +132,21 @@ export function SignIn({
         const professional = {
           qualification: field("qualification"),
           institution: field("institution"),
-          licenseNumber: field("licenseNumber"),
+          ...(academic
+            ? { rollNumber: field("rollNumber") }
+            : { licenseNumber: field("licenseNumber") }),
         };
         if (
           professional.qualification.length < 2 ||
           professional.institution.length < 2 ||
-          professional.licenseNumber.length < 3
+          (academic
+            ? field("rollNumber").length < 2
+            : field("licenseNumber").length < 3)
         ) {
           setError(
-            "Enter a qualification, institution and registration number.",
+            academic
+              ? "Enter your qualification, institution and roll number."
+              : "Enter a qualification, institution and registration number.",
           );
           return;
         }
@@ -142,7 +157,10 @@ export function SignIn({
             name: name.trim(),
             email: email.trim(),
             password,
-            professional: { ...professional, documents: await documents(data) },
+            professional: {
+              ...professional,
+              documents: await documents(data, academic),
+            },
           },
           false,
         );
@@ -262,7 +280,9 @@ export function SignIn({
                   ? "Certificates submitted."
                   : "Application submitted."}
               </strong>{" "}
-              Your application is waiting for the admin to review it.
+              {applying && academic
+                ? "Your academic documents are awaiting review. Add your professional registration number and certificate before approval."
+                : "Your application is waiting for the admin to review it."}
             </p>
           ) : (
             <form onSubmit={submit}>
@@ -312,27 +332,15 @@ export function SignIn({
                         />
                       </span>
                     </label>
-                    <label>
-                      Professional registration number
-                      <span className="vd-input">
-                        <input
-                          name="licenseNumber"
-                          aria-describedby="registration-help"
-                          placeholder="As shown on your certificate"
-                          required
-                          minLength={3}
-                          maxLength={100}
-                          autoComplete="off"
-                        />
-                      </span>
-                      <small id="registration-help" className="vd-field-help">
-                        Use your professional registration certificate, not your
-                        college roll number or Vedapi ID.
-                      </small>
-                    </label>
                   </>
                 )}
-                {(applying || uploading) && <DocumentFields />}
+                {(applying || uploading) && (
+                  <DocumentFields
+                    academic={applying && academic}
+                    uploading={uploading}
+                    change={setAcademic}
+                  />
+                )}
                 <label htmlFor="email">
                   Email address
                   <span className="vd-input">
@@ -461,17 +469,11 @@ export function SignIn({
               </button>
             </p>
           )}
-          {!demo && !patient && !uploading && !submitted && (
+          {!demo && !patient && !uploading && (!submitted || academic) && (
             <p className="vd-switch">
               <Link to="/login?role=physiotherapist&mode=documents">
                 Already applied? Add a missing certificate
               </Link>
-            </p>
-          )}
-          {!demo && !registering && !uploading && (
-            <p className="vd-switch">
-              <Link to="/receptionist">Receptionist sign in</Link> ·{" "}
-              <Link to="/admin">Admin sign in</Link>
             </p>
           )}
           {demo && (

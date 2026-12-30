@@ -160,6 +160,7 @@ export async function register(
                   create: encryptDocuments(
                     input.professional!.documents,
                     profileId,
+                    input.professional!.rollNumber,
                   ),
                 },
                 qualification: input.professional?.qualification,
@@ -196,10 +197,17 @@ export async function register(
   };
 }
 
+function portalMatches(role: string, staff: boolean) {
+  return staff
+    ? ["PLATFORM_ADMIN", "RECEPTIONIST"].includes(role)
+    : ["PATIENT", "PHYSIOTHERAPIST"].includes(role);
+}
+
 export async function login(
   input: LoginInput,
   userAgent?: string,
   ipAddress?: string,
+  staff = false,
 ): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
   const { email, password } = input;
 
@@ -212,7 +220,7 @@ export async function login(
   }
 
   const isValid = await verifyPassword(password, user.passwordHash);
-  if (!isValid) {
+  if (!isValid || !portalMatches(user.role, staff)) {
     throw ApiError.unauthorized(
       "INVALID_CREDENTIALS",
       "Invalid email or password",
@@ -305,6 +313,7 @@ export async function refresh(
   refreshToken: string,
   userAgent?: string,
   ipAddress?: string,
+  staff = false,
 ): Promise<AuthTokens> {
   const validation = await validateRefreshToken(refreshToken);
   if (!validation) {
@@ -329,6 +338,12 @@ export async function refresh(
     },
   });
 
+  if (user && !portalMatches(user.role, staff)) {
+    throw ApiError.unauthorized(
+      "INVALID_REFRESH_TOKEN",
+      "Invalid session for this portal.",
+    );
+  }
   if (!user) {
     throw ApiError.unauthorized("USER_NOT_FOUND", "User no longer exists");
   }

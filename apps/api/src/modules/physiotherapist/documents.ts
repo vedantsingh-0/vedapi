@@ -20,7 +20,7 @@ const file = z
   })
   .strict();
 export const documentsSchema = z
-  .object({ registration: file, qualification: file.optional() })
+  .object({ registration: file.optional(), qualification: file.optional() })
   .strict();
 const pendingSchema = z
   .object({
@@ -30,7 +30,10 @@ const pendingSchema = z
       .min(1)
       .max(100)
       .refine((s) => Buffer.byteLength(s) <= 72),
-    documents: documentsSchema,
+    licenseNumber: z.string().trim().min(3).max(100).optional(),
+    documents: z
+      .object({ registration: file, qualification: file.optional() })
+      .strict(),
   })
   .strict();
 
@@ -46,58 +49,79 @@ function key() {
 function aad(id: string, kind: string, mime: string) {
   return Buffer.from(JSON.stringify([id, kind, mime]));
 }
+function encrypt(bytes: Buffer, id: string, kind: string, mime: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key(), iv);
+  cipher.setAAD(aad(id, kind, mime));
+  const data = Buffer.concat([cipher.update(bytes), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), data]);
+}
+
+function decrypt(bytes: Buffer, id: string, kind: string, mime: string) {
+  const cipher = createDecipheriv("aes-256-gcm", key(), bytes.subarray(0, 12));
+  cipher.setAAD(aad(id, kind, mime));
+  cipher.setAuthTag(bytes.subarray(12, 28));
+  return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]);
+}
+
 export function encryptDocuments(
   input: z.infer<typeof documentsSchema>,
   id: string,
+  rollNumber?: string,
 ) {
-  return Object.entries(input).map(([name, f]) => {
-    const bytes = Buffer.from(f.data, "base64");
-    if (
-      bytes.length > 2 * 1024 * 1024 ||
-      bytes.toString("base64") !== f.data ||
-      !bytes.subarray(0, 8).toString("hex").startsWith(signatures[f.mime])
-    ) {
-      throw ApiError.badRequest(
-        "INVALID_DOCUMENT",
-        "Choose a PDF, PNG or JPEG of up to 2 MB per file.",
-      );
-    }
-    const kind = name.toUpperCase();
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key(), iv);
-    cipher.setAAD(aad(id, kind, f.mime));
-    const data = Buffer.concat([cipher.update(bytes), cipher.final()]);
-    return {
-      kind,
-      mime: f.mime,
-      encrypted: Buffer.concat([iv, cipher.getAuthTag(), data]),
-    };
-  });
+  return Object.entries(input)
+    .filter(([, v]) => v !== undefined)
+    .map(([name, f]) => {
+      const bytes = Buffer.from(f.data, "base64");
+      if (
+        bytes.length > 2 * 1024 * 1024 ||
+        bytes.toString("base64") !== f.data ||
+        !bytes.subarray(0, 8).toString("hex").startsWith(signatures[f.mime])
+      ) {
+        throw ApiError.badRequest(
+          "INVALID_DOCUMENT",
+          "Choose a PDF, PNG or JPEG of up to 2 MB per file.",
+        );
+      }
+      const kind = name.toUpperCase();
+      return {
+        kind,
+        mime: f.mime,
+        encrypted: encrypt(bytes, id, kind, f.mime),
+        encryptedRollNumber:
+          kind === "QUALIFICATION" && rollNumber
+            ? encrypt(Buffer.from(rollNumber), id, "ROLL_NUMBER", f.mime)
+            : null,
+      };
+    });
 }
 
 export async function reviewDocuments(id: string) {
   const files = await prisma.professionalDocument.findMany({
     where: { physiotherapistId: id },
-    select: { kind: true, mime: true, encrypted: true },
+    select: {
+      kind: true,
+      mime: true,
+      encrypted: true,
+      encryptedRollNumber: true,
+    },
     orderBy: { kind: "desc" },
   });
-  return files.map(({ kind, mime, encrypted: bytes }) => {
-    const cipher = createDecipheriv(
-      "aes-256-gcm",
-      key(),
-      bytes.subarray(0, 12),
-    );
-    cipher.setAAD(aad(id, kind, mime));
-    cipher.setAuthTag(bytes.subarray(12, 28));
-    return {
-      kind,
-      mime,
-      data: Buffer.concat([
-        cipher.update(bytes.subarray(28)),
-        cipher.final(),
-      ]).toString("base64"),
-    };
-  });
+  return files.map(({ kind, mime, encrypted, encryptedRollNumber }) => ({
+    kind,
+    mime,
+    data: decrypt(encrypted, id, kind, mime).toString("base64"),
+    ...(encryptedRollNumber
+      ? {
+          rollNumber: decrypt(
+            encryptedRollNumber,
+            id,
+            "ROLL_NUMBER",
+            mime,
+          ).toString("utf8"),
+        }
+      : {}),
+  }));
 }
 
 export async function addMissingDocuments(body: unknown) {
@@ -109,7 +133,7 @@ export async function addMissingDocuments(body: unknown) {
       passwordHash: true,
       role: true,
       accountStatus: true,
-      physiotherapist: { select: { id: true } },
+      physiotherapist: { select: { id: true, licenseNumber: true } },
     },
   });
   const id = user?.physiotherapist?.id;
@@ -125,6 +149,17 @@ export async function addMissingDocuments(body: unknown) {
       "Check the original application email and password.",
     );
   }
+  const existing = user.physiotherapist?.licenseNumber;
+  if (!existing && !data.licenseNumber)
+    throw ApiError.badRequest(
+      "REGISTRATION_REQUIRED",
+      "Enter the registration number on your certificate.",
+    );
+  if (existing && data.licenseNumber && data.licenseNumber !== existing)
+    throw ApiError.badRequest(
+      "NUMBER_MISMATCH",
+      "Use your original registration number or contact Vedapi to correct it.",
+    );
   const files = encryptDocuments(data.documents, id);
   await prisma.$transaction(async (tx) => {
     const updated = await tx.physiotherapist.updateMany({
@@ -133,14 +168,18 @@ export async function addMissingDocuments(body: unknown) {
         userId: user.id,
         verificationStatus: "PENDING",
         isActive: true,
-        documents: { none: {} },
+        licenseNumber: existing ?? null,
+        documents: { none: { kind: "REGISTRATION" } },
         user: {
           accountStatus: "PENDING_VERIFICATION",
           role: "PHYSIOTHERAPIST",
           passwordHash: user.passwordHash,
         },
       },
-      data: { updatedAt: new Date() },
+      data: {
+        updatedAt: new Date(),
+        licenseNumber: existing ?? data.licenseNumber,
+      },
     });
     if (!updated.count)
       throw ApiError.conflict(
