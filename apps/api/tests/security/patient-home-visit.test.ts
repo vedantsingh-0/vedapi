@@ -1247,6 +1247,158 @@ describe("Free intro calls and referrals", () => {
       await submit(patient, { ...payload(), ...invalid }).expect(400);
     }
   });
+  it("shows safe profiles and real alternative times instead of offering an overlapping visit or call", async () => {
+    const testDay = new Date(+new Date(date) + 5 * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    const testStart = new Date(testDay + "T09:00:00+05:30").toISOString();
+    const leave = await db.availabilityException.create({
+      data: {
+        physiotherapistId: otherProvider,
+        date: new Date(testDay + "T00:00:00.000Z"),
+        type: "LEAVE",
+      },
+    });
+    const visit = await db.booking.create({
+      data: {
+        patientId,
+        serviceId,
+        physiotherapistId: provider,
+        visitType: "HOME_VISIT",
+        patientAddressId: addressId,
+        scheduledStart: new Date(testStart),
+        scheduledEnd: new Date(+new Date(testStart) + 45 * 60000),
+        durationMinutes: 45,
+        status: "ACCEPTED",
+      },
+    });
+    await db.physiotherapist.update({
+      where: { id: provider },
+      data: {
+        qualification: "BPT",
+        specialization: "Rehabilitation",
+        yearsOfExperience: 4,
+        bio: "Test profile",
+        licenseNumber: run + "profile",
+      },
+    });
+    try {
+      const visits = await search(patient, testStart)
+        .query({ includeTimes: "true" })
+        .expect(200);
+      expect(visits.body.providers).toEqual([]);
+      const [match] = visits.body.alternatives;
+      expect(match).toMatchObject({
+        id: provider,
+        displayName: "one",
+        qualification: "BPT",
+        specialization: "Rehabilitation",
+        yearsOfExperience: 4,
+        bio: "Test profile",
+      });
+      expect(match.availableTimes[0]).toBe("09:45");
+      expect(match.availableTimes.at(-1)).toBe("11:15");
+      expect(match).not.toHaveProperty("licenseNumber");
+      expect(match).not.toHaveProperty("user");
+      expect(match).not.toHaveProperty("phone");
+      expect(match).not.toHaveProperty("patientId");
+      const calls = await request(app)
+        .get(route + "/providers")
+        .set("Authorization", auth(patient))
+        .query({ serviceId, preferredAt: testStart })
+        .expect(200);
+      expect(calls.body.providers).toEqual([]);
+      expect(calls.body.alternatives[0].availableTimes[0]).toBe("10:00");
+      await submit(patient, { ...payload(), preferredAt: testStart }).expect(
+        409,
+      );
+      await submit(patient, {
+        ...payload(),
+        physiotherapistId: otherProvider,
+        preferredAt: testStart,
+      }).expect(409);
+      const later = new Date(testDay + "T10:00:00+05:30").toISOString();
+      const available = await request(app)
+        .get(route + "/providers")
+        .set("Authorization", auth(patient))
+        .query({ serviceId, preferredAt: later })
+        .expect(200);
+      expect(available.body.providers.map((p: { id: string }) => p.id)).toEqual(
+        [provider],
+      );
+    } finally {
+      await db.booking.delete({ where: { id: visit.id } });
+      await db.availabilityException.delete({ where: { id: leave.id } });
+      await db.physiotherapist.update({
+        where: { id: provider },
+        data: {
+          qualification: null,
+          specialization: null,
+          yearsOfExperience: 0,
+          bio: null,
+          licenseNumber: null,
+        },
+      });
+    }
+  });
+  it("lets the verified clinician choose a treatment and a neighbourhood without opening all of Varanasi", async () => {
+    const servicePath = "/api/services/me/services/" + serviceId;
+    const areas = "/api/service-areas";
+    const existing = await db.serviceArea.findFirstOrThrow({
+      where: { physiotherapistId: provider },
+    });
+    const toggle = (isActive: boolean) =>
+      request(app)
+        .patch(servicePath)
+        .set("Authorization", auth(therapist))
+        .send({ isActive });
+    await request(app)
+      .patch(servicePath)
+      .set("Authorization", auth(patient))
+      .send({ isActive: false })
+      .expect(403);
+    await toggle(false).expect(200);
+    expect((await search(patient)).body.providers).toEqual([]);
+    await toggle(true).expect(200);
+    const added = await request(app)
+      .post(areas)
+      .set("Authorization", auth(therapist))
+      .send({
+        name: "Varanasi: Bhulanpur",
+        city: "Varanasi",
+        state: "Uttar Pradesh",
+      })
+      .expect(201);
+    const url = areas + "/" + added.body.serviceArea.id;
+    try {
+      await request(app)
+        .patch(url)
+        .set("Authorization", auth(otherTherapist))
+        .send({ isActive: false })
+        .expect(403);
+      await db.serviceArea.update({
+        where: { id: existing.id },
+        data: { isActive: false },
+      });
+      expect(
+        (await search(patient).query({ includeTimes: "true" })).body,
+      ).toMatchObject({ providers: [], alternatives: [] });
+      await request(app)
+        .patch(url)
+        .set("Authorization", auth(therapist))
+        .send({ name: "Varanasi: Nagwa" })
+        .expect(200);
+      expect((await search(patient)).body.providers).toEqual([
+        { id: provider, displayName: "one" },
+      ]);
+    } finally {
+      await db.serviceArea.update({
+        where: { id: existing.id },
+        data: { isActive: true },
+      });
+      await db.serviceArea.delete({ where: { id: added.body.serviceArea.id } });
+    }
+  });
   it("restricts receptionists to their clinic's calls and prevents an overlapping confirmation", async () => {
     const clinic = await db.clinic.create({
       data: { name: "Desk clinic", slug: run + "desk" },

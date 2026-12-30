@@ -23,25 +23,42 @@ export interface ServiceAreaOutput {
   updatedAt: Date;
 }
 
-async function getServiceAreaById(id: string): Promise<ServiceAreaOutput | null> {
+async function getServiceAreaById(
+  id: string,
+): Promise<ServiceAreaOutput | null> {
   const serviceArea = await prisma.serviceArea.findUnique({
     where: { id },
   });
   return serviceArea;
 }
 
-async function getPhysiotherapistIdFromUser(reqUser: { sub: string; role: string; clinicId: string | null }): Promise<string> {
+async function getPhysiotherapistIdFromUser(reqUser: {
+  sub: string;
+  role: string;
+  clinicId: string | null;
+}): Promise<string> {
   if (reqUser.role !== "PHYSIOTHERAPIST") {
-    throw ApiError.forbidden("FORBIDDEN", "Only physiotherapists can manage their service areas");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Only physiotherapists can manage their service areas",
+    );
   }
 
   const physiotherapist = await prisma.physiotherapist.findUnique({
-    where: { userId: reqUser.sub },
+    where: {
+      userId: reqUser.sub,
+      isActive: true,
+      verificationStatus: "VERIFIED",
+      user: { accountStatus: "ACTIVE" },
+    },
     select: { id: true },
   });
 
   if (!physiotherapist) {
-    throw ApiError.notFound("PHYSIOTHERAPIST_NOT_FOUND", "Physiotherapist profile not found");
+    throw ApiError.notFound(
+      "PHYSIOTHERAPIST_NOT_FOUND",
+      "Physiotherapist profile not found",
+    );
   }
 
   return physiotherapist.id;
@@ -101,7 +118,7 @@ export async function getServiceArea(id: string): Promise<ServiceAreaOutput> {
 
 export async function createServiceArea(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  input: CreateServiceAreaInput
+  input: CreateServiceAreaInput,
 ): Promise<ServiceAreaOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -125,7 +142,7 @@ export async function createServiceArea(
 export async function updateServiceArea(
   reqUser: { sub: string; role: string; clinicId: string | null },
   params: ServiceAreaIdParam,
-  input: UpdateServiceAreaInput
+  input: UpdateServiceAreaInput,
 ): Promise<ServiceAreaOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -135,7 +152,10 @@ export async function updateServiceArea(
   }
 
   if (existing.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot modify another physiotherapist's service area");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot modify another physiotherapist's service area",
+    );
   }
 
   const updated = await prisma.serviceArea.update({
@@ -157,7 +177,7 @@ export async function updateServiceArea(
 
 export async function deleteServiceArea(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  params: ServiceAreaIdParam
+  params: ServiceAreaIdParam,
 ): Promise<void> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -167,15 +187,20 @@ export async function deleteServiceArea(
   }
 
   if (existing.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot delete another physiotherapist's service area");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot delete another physiotherapist's service area",
+    );
   }
 
   await prisma.serviceArea.delete({ where: { id: params.id } });
 }
 
-export async function getMyServiceAreas(
-  reqUser: { sub: string; role: string; clinicId: string | null }
-): Promise<ServiceAreaOutput[]> {
+export async function getMyServiceAreas(reqUser: {
+  sub: string;
+  role: string;
+  clinicId: string | null;
+}): Promise<ServiceAreaOutput[]> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
   const serviceAreas = await prisma.serviceArea.findMany({

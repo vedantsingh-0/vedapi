@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { ProviderChoices, ProviderProfile } from "@/visits/ProviderChoices";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CalendarDays,
   Check,
@@ -6,6 +7,7 @@ import {
   Gift,
   PhoneCall,
   RefreshCw,
+  Search,
   UserRound,
 } from "lucide-react";
 import {
@@ -14,6 +16,7 @@ import {
   indiaDate,
   startInstant,
   type Provider,
+  type ProviderResults,
   type Service,
 } from "@/visits/api";
 import {
@@ -30,7 +33,7 @@ import {
 } from "./api";
 import "./calls.css";
 
-function CallForm({
+export function CallForm({
   gateway,
   catalog,
   demo,
@@ -43,8 +46,14 @@ function CallForm({
 }) {
   const [services, setServices] = useState<Service[]>([]);
   const [serviceId, setService] = useState("");
-  const [providers, setProviders] = useState<Provider[] | null>(null);
-  const [provider, setProvider] = useState("");
+  const [results, setResults] = useState<ProviderResults | null>(null);
+  const [provider, setProvider] = useState<Provider | null>(null);
+  const resultSection = useRef<HTMLElement>(null);
+  const review = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (provider) review.current?.focus();
+    else if (results) resultSection.current?.focus();
+  }, [provider, results]);
   const [phone, setPhone] = useState(demo ? "9000000000" : "");
   const [day, setDay] = useState(indiaDate(Date.now() + 86400000));
   const [time, setTime] = useState("10:00");
@@ -70,31 +79,32 @@ function CallForm({
       alive = false;
     };
   }, [catalog, retry]);
-  useEffect(() => {
-    let alive = true;
-    setProvider("");
-    setProviders(null);
-    if (serviceId) {
-      setError("");
-      gateway
-        .providers(serviceId)
-        .then(({ providers }) => {
-          if (alive) {
-            setProviders(providers);
-            setProvider(providers[0]?.id || "");
-          }
-        })
-        .catch((e) => {
-          if (alive) setError(errorMessage(e));
-        });
+  function resetChoice() {
+    setProvider(null);
+    setResults(null);
+    setError("");
+  }
+  async function search() {
+    if (busy || !day || !time || !serviceId) return;
+    resetChoice();
+    const preferredAt = startInstant(day, time);
+    if (Date.parse(preferredAt) <= Date.now()) {
+      setError("Choose a future time in India.");
+      return;
     }
-    return () => {
-      alive = false;
-    };
-  }, [gateway, serviceId, retry]);
+    setBusy(true);
+    try {
+      setResults(await gateway.providers(serviceId, preferredAt));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy || !provider || !day || !time) return;
+    if (!provider) return search();
+    if (busy || !day || !time) return;
     const preferredAt = startInstant(day, time);
     if (Date.parse(preferredAt) <= Date.now()) {
       setError("Choose a future time in India.");
@@ -105,7 +115,7 @@ function CallForm({
     try {
       const data = await gateway.request({
         serviceId,
-        physiotherapistId: provider,
+        physiotherapistId: provider.id,
         phone,
         preferredAt,
       });
@@ -118,101 +128,100 @@ function CallForm({
   }
   return (
     <form className="ws-panel ic-form" onSubmit={submit}>
-      <h2>Choose a callback time</h2>
-      <fieldset disabled={busy}>
-        <label>
-          Treatment
-          <select
-            value={serviceId}
-            onChange={(e) => {
-              setService(e.target.value);
-              setProvider("");
-            }}
-            required
-          >
-            {!services.length && <option value="">Select a treatment</option>}
-            {services.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Physiotherapist
-          <select
-            required
-            value={provider}
-            onChange={(e) => setProvider(e.target.value)}
-          >
-            {!providers?.length && (
-              <option value="">
-                {providers
-                  ? "No matching physiotherapists"
-                  : "Loading physiotherapists…"}
-              </option>
-            )}
-            {providers?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="ic-pair">
+      <h2 tabIndex={-1} ref={review}>
+        {provider ? "Review your call request" : "Choose a callback time"}
+      </h2>
+      {provider ? (
+        <>
+          <ProviderProfile provider={provider} />
+          <p>{services.find((s) => s.id === serviceId)?.name} · 30 minutes</p>
+          <p>{formatVisit(startInstant(day, time))} IST</p>
+        </>
+      ) : (
+        <fieldset disabled={busy}>
           <label>
-            Preferred date
-            <input
-              type="date"
-              required
-              min={indiaDate()}
-              max={indiaDate(Date.now() + 30 * 86400000)}
-              value={day}
-              onChange={(e) => setDay(e.target.value)}
-            />
-          </label>
-          <label>
-            Preferred time (IST)
+            Treatment
             <select
-              value={time}
-              onChange={(e) => setTime(e.target.value)}
+              value={serviceId}
+              onChange={(e) => {
+                setService(e.target.value);
+                resetChoice();
+              }}
               required
             >
-              {halfHours.map((t) => (
-                <option key={t} value={t}>
-                  {callTime(t)}
+              {!services.length && <option value="">Select a treatment</option>}
+              {services.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
                 </option>
               ))}
             </select>
           </label>
-        </div>
-        <label>
-          Mobile number
-          <div className="ic-phone">
-            <span>+91</span>
-            <input
-              type="tel"
-              inputMode="numeric"
-              required
-              pattern="[6-9][0-9]{9}"
-              title="Use a 10-digit Indian mobile number."
-              placeholder="10-digit mobile number"
-              value={phone}
-              maxLength={10}
-              onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
-              readOnly={demo}
-              autoComplete={demo ? "off" : "tel-national"}
-            />
+          <div className="ic-pair">
+            <label>
+              Preferred date
+              <input
+                type="date"
+                required
+                min={indiaDate()}
+                max={indiaDate(Date.now() + 30 * 86400000)}
+                value={day}
+                onChange={(e) => {
+                  resetChoice();
+                  setDay(e.target.value);
+                }}
+              />
+            </label>
+            <label>
+              Preferred time (IST)
+              <select
+                value={time}
+                onChange={(e) => {
+                  resetChoice();
+                  setTime(e.target.value);
+                }}
+                required
+              >
+                {halfHours.map((t) => (
+                  <option key={t} value={t}>
+                    {callTime(t)}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-        </label>
-      </fieldset>
-      {demo && (
+        </fieldset>
+      )}
+      {provider && (
+        <fieldset disabled={busy}>
+          <label>
+            Mobile number
+            <div className="ic-phone">
+              <span>+91</span>
+              <input
+                type="tel"
+                inputMode="numeric"
+                required
+                pattern="[6-9][0-9]{9}"
+                title="Use a 10-digit Indian mobile number."
+                placeholder="10-digit mobile number"
+                value={phone}
+                maxLength={10}
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
+                readOnly={demo}
+                autoComplete={demo ? "off" : "tel-national"}
+              />
+            </div>
+          </label>
+        </fieldset>
+      )}
+      {provider && demo && (
         <p className="ws-muted">Sample number only. No call will be placed.</p>
       )}
       {error && (
         <div role="alert" className="ws-alert">
           {error}{" "}
-          {!provider && (
+          {!serviceId && (
             <button
               type="button"
               className="ws-link"
@@ -223,14 +232,45 @@ function CallForm({
           )}
         </div>
       )}
-      <button type="submit" className="ws-button" disabled={busy || !provider}>
-        <PhoneCall />
-        {busy ? "Sending…" : "Request free call"}
+      <button type="submit" className="ws-button" disabled={busy || !serviceId}>
+        {provider ? <PhoneCall /> : <Search />}
+        {provider
+          ? busy
+            ? "Sending…"
+            : "Request free call"
+          : busy
+            ? "Checking availability…"
+            : "Find physiotherapists"}
       </button>
-      <p className="ws-muted">
-        The receptionist or your physiotherapist will confirm the time. No
-        payment is required.
-      </p>
+      {provider && (
+        <>
+          <button
+            type="button"
+            className="ws-link"
+            onClick={resetChoice}
+            disabled={busy}
+          >
+            Change selection
+          </button>
+          <p className="ws-muted">
+            The receptionist or your physiotherapist will confirm the time. No
+            payment is required.
+          </p>
+        </>
+      )}
+      {!provider && results && (
+        <section tabIndex={-1} ref={resultSection} aria-live="polite">
+          <ProviderChoices
+            results={results}
+            time={time}
+            onSelect={(person, slot) => {
+              setProvider(person);
+              setTime(slot);
+              setError("");
+            }}
+          />
+        </section>
+      )}
     </form>
   );
 }

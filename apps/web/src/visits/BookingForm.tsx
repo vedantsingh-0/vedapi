@@ -1,3 +1,4 @@
+import { ProviderChoices, ProviderProfile } from "./ProviderChoices";
 import { visitPrice, clinicPrice, priceNote } from "@/intro/api";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
@@ -16,7 +17,6 @@ import type { ScheduleAddress } from "@/schedule/types";
 
 import { addressText, type PatientGateway } from "@/patient/gateway";
 import {
-  ArrowRight,
   CalendarDays,
   Check,
   Clock3,
@@ -30,14 +30,7 @@ import {
 } from "lucide-react";
 import { currentPosition, lookupArea, type Area } from "./location";
 import "./booking.css";
-const pilotLocalities = [
-  "Nagwa",
-  "Bhulanpur",
-  "DLW",
-  "Chitaipur",
-  "Manduadih",
-  "Mahmoorganj",
-];
+import { pilotLocalities } from "./localities";
 
 export function AddressForm({
   demo = false,
@@ -405,13 +398,10 @@ export default function BookingForm({
   const [loaded, setLoaded] = useState(false);
   const [results, setResults] = useState<{
     providers: Provider[];
+    alternatives?: Provider[];
     totalPages: number;
     page: number;
   } | null>(null);
-  const alternatives =
-    results && !results.providers.length
-      ? (gateway.availableTimes?.(f) ?? [])
-      : [];
   const selectedAddress = saved.find((a) => a.id === f.patientAddressId);
   const outsideCoverage =
     !clinic && selectedAddress?.homeVisitSupported === false;
@@ -420,6 +410,10 @@ export default function BookingForm({
     if (results) resultSection.current?.focus();
   }, [results]);
   const [chosen, setChosen] = useState<Provider | null>(null);
+  const review = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (chosen) review.current?.focus();
+  }, [chosen]);
   const requestKey = useRef("");
   const lastProvider = useRef("");
   useEffect(() => {
@@ -495,7 +489,8 @@ export default function BookingForm({
     }
     setBusy(true);
     try {
-      setResults({ ...(await findProviders(selection, page)), page });
+      const data = await findProviders(selection, page);
+      setResults({ ...data, page });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -577,8 +572,10 @@ export default function BookingForm({
         />
       ) : chosen ? (
         <div className="v-form">
-          <h2>Review your request</h2>
-          <h3>{chosen.displayName}</h3>
+          <h2 tabIndex={-1} ref={review}>
+            Review your request
+          </h2>
+          <ProviderProfile provider={chosen} />
           <p>
             {list.find((s) => s.id === f.serviceId)?.name} · {durationMinutes}{" "}
             minutes
@@ -613,6 +610,7 @@ export default function BookingForm({
               disabled={busy}
               onClick={() => {
                 setChosen(null);
+                setResults(null);
                 setError("");
               }}
             >
@@ -766,56 +764,25 @@ export default function BookingForm({
               tabIndex={-1}
               ref={resultSection}
             >
-              <h3>
-                {results.providers.length
-                  ? "Available physiotherapists"
-                  : "No matching physiotherapists"}
-              </h3>
-              {!results.providers.length &&
-                (alternatives.length ? (
-                  <>
-                    <p>Available times on this date (IST)</p>
-                    <div className="vb-days">
-                      {alternatives.map((time) => (
-                        <button
-                          type="button"
-                          key={time}
-                          onClick={() => {
-                            change({ startTime: time });
-                            void search(1, { ...f, startTime: time });
-                          }}
-                        >
-                          {time}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <p>Try another date, time or treatment.</p>
-                ))}
-              {results.providers.map((p) => (
-                <div className="v-row" key={p.id}>
-                  <div>
-                    <strong>{p.displayName}</strong>
-                    {clinic && <p>{clinicText(p.clinic)}</p>}
-                  </div>
-                  <button
-                    className="outline"
-                    onClick={() => {
-                      if (lastProvider.current !== p.id || !requestKey.current)
-                        requestKey.current = crypto.randomUUID();
-                      lastProvider.current = p.id;
-                      setChosen(p);
-                    }}
-                  >
-                    Select <ArrowRight />
-                  </button>
-                </div>
-              ))}
+              <ProviderChoices
+                results={results}
+                time={f.startTime}
+                onSelect={(p, time) => {
+                  if (
+                    lastProvider.current !== p.id ||
+                    !requestKey.current ||
+                    f.startTime !== time
+                  )
+                    requestKey.current = crypto.randomUUID();
+                  lastProvider.current = p.id;
+                  setF({ ...f, startTime: time });
+                  setChosen(p);
+                }}
+              />
               {results.totalPages > 1 && (
                 <div className="v-actions">
                   <button
-                    disabled={results.page === 1}
+                    disabled={busy || results.page === 1}
                     onClick={() => void search(results.page - 1)}
                   >
                     Previous
@@ -824,7 +791,7 @@ export default function BookingForm({
                     {results.page} of {results.totalPages}
                   </span>
                   <button
-                    disabled={results.page === results.totalPages}
+                    disabled={busy || results.page === results.totalPages}
                     onClick={() => void search(results.page + 1)}
                   >
                     Next

@@ -1,3 +1,8 @@
+import {
+  openings,
+  profileFields,
+  publicProfile,
+} from "../availability/services/discovery.js";
 import { checkAvailability } from "../availability/services/availability.js";
 import { indiaTime } from "../availability/services/india-time.js";
 import { occupiedStatuses } from "../booking/services/occupied.js";
@@ -115,13 +120,42 @@ router.get(
   handle(async (req, res) => {
     const { patient } = await owner(req);
     const serviceId = z.string().cuid().parse(req.query.serviceId);
-    const providers = await prisma.physiotherapist.findMany({
+    const preferred = req.query.preferredAt
+      ? new Date(z.string().datetime().parse(req.query.preferredAt))
+      : undefined;
+    if (preferred) validateTime(preferred);
+    const candidates = await prisma.physiotherapist.findMany({
       where: eligible(serviceId, patient!.clinicId),
-      select: { id: true, displayName: true },
+      select: profileFields,
       orderBy: { displayName: "asc" },
       take: 100,
     });
-    res.json({ providers });
+    if (!preferred) {
+      res.json({ providers: candidates.map(publicProfile) });
+      return;
+    }
+    const providers = [];
+    const alternatives = [];
+    for (let i = 0; i < candidates.length; i += 8) {
+      const matches = await Promise.all(
+        candidates.slice(i, i + 8).map(async (p) => {
+          const day = await openings(p.id, preferred, 30, true);
+          return {
+            available: day.available,
+            provider: {
+              ...publicProfile(p),
+              availableTimes: day.availableTimes,
+            },
+          };
+        }),
+      );
+      for (const match of matches) {
+        if (match.available) providers.push(match.provider);
+        else if (match.provider.availableTimes.length)
+          alternatives.push(match.provider);
+      }
+    }
+    res.json({ providers, alternatives });
   }),
 );
 
@@ -174,6 +208,12 @@ router.post(
       throw ApiError.badRequest(
         "UNAVAILABLE",
         "Choose a physiotherapist who offers this service.",
+      );
+    const slot = await openings(provider.id, data.preferredAt, 30, true);
+    if (!slot.available)
+      throw ApiError.conflict(
+        "CALL_CONFLICT",
+        "This time is no longer available. Find physiotherapists again to choose another time.",
       );
     try {
       const call = await prisma.introCall.create({

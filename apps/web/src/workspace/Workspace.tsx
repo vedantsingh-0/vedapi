@@ -372,7 +372,7 @@ export function Workspace({
           ) : section === "Intro calls" ? (
             <Calls gateway={calls} demo={demo} />
           ) : section === "Availability" ? (
-            <Availability gateway={gateway} />
+            <Availability gateway={gateway} demo={demo} />
           ) : section === "Profile" ? (
             <Profile user={user} signOut={exit} demo={demo} />
           ) : loading && !data.visits.length ? (

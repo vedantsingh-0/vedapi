@@ -22,9 +22,18 @@ export function clinicText(c?: Clinic | null) {
 }
 export interface Provider {
   clinic?: Clinic | null;
+  specialization?: string;
+  qualification?: string;
+  yearsOfExperience?: number;
+  bio?: string;
+  availableTimes?: string[];
   id: string;
   displayName: string;
 }
+export type ProviderResults = {
+  providers: Provider[];
+  alternatives?: Provider[];
+};
 export interface Visit {
   type?: "Home" | "Clinic";
   bookingId: string;
@@ -126,8 +135,9 @@ export function findProviders(f: Selection, page = 1) {
     scheduledStart: startInstant(f.date, f.startTime),
     durationMinutes: String(minutesFor(f)),
     page: String(page),
+    includeTimes: "true",
   });
-  return api.get<{ providers: Provider[]; totalPages: number }>(
+  return api.get<ProviderResults & { totalPages: number }>(
     (f.clinic
       ? "/api/clinic-providers?"
       : "/api/home-visits/eligible-providers?") + params,

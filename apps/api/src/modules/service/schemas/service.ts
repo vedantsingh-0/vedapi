@@ -9,7 +9,11 @@ export const serviceIdParamSchema = z.object({
 export const createServiceSchema = z.object({
   body: z.object({
     name: z.string().min(2).max(100),
-    slug: z.string().min(2).max(100).regex(/^[a-z0-9-]+$/),
+    slug: z
+      .string()
+      .min(2)
+      .max(100)
+      .regex(/^[a-z0-9-]+$/),
     description: z.string().max(2000).optional().nullable(),
     visitType: z.enum(["HOME_VISIT", "CLINIC_VISIT"]),
     isActive: z.boolean().optional().default(true),
@@ -19,7 +23,12 @@ export const createServiceSchema = z.object({
 export const updateServiceSchema = z.object({
   body: z.object({
     name: z.string().min(2).max(100).optional(),
-    slug: z.string().min(2).max(100).regex(/^[a-z0-9-]+$/).optional(),
+    slug: z
+      .string()
+      .min(2)
+      .max(100)
+      .regex(/^[a-z0-9-]+$/)
+      .optional(),
     description: z.string().max(2000).optional().nullable(),
     visitType: z.enum(["HOME_VISIT", "CLINIC_VISIT"]).optional(),
     isActive: z.boolean().optional(),
@@ -49,14 +58,12 @@ export const updatePhysiotherapistServiceSchema = z.object({
     isActive: z.boolean(),
   }),
   params: z.object({
-    id: z.string().cuid(),
     serviceId: z.string().cuid(),
   }),
 });
 
 export const removePhysiotherapistServiceSchema = z.object({
   params: z.object({
-    id: z.string().cuid(),
     serviceId: z.string().cuid(),
   }),
 });
@@ -64,7 +71,15 @@ export const removePhysiotherapistServiceSchema = z.object({
 export type ServiceIdParam = z.infer<typeof serviceIdParamSchema.shape.params>;
 export type CreateServiceInput = z.infer<typeof createServiceSchema.shape.body>;
 export type UpdateServiceInput = z.infer<typeof updateServiceSchema.shape.body>;
-export type ListServicesQuery = z.infer<typeof listServicesQuerySchema.shape.query>;
-export type AddPhysiotherapistServiceInput = z.infer<typeof addPhysiotherapistServiceSchema.shape.body>;
-export type UpdatePhysiotherapistServiceInput = z.infer<typeof updatePhysiotherapistServiceSchema.shape.body>;
-export type RemovePhysiotherapistServiceParam = z.infer<typeof removePhysiotherapistServiceSchema.shape.params>;
+export type ListServicesQuery = z.infer<
+  typeof listServicesQuerySchema.shape.query
+>;
+export type AddPhysiotherapistServiceInput = z.infer<
+  typeof addPhysiotherapistServiceSchema.shape.body
+>;
+export type UpdatePhysiotherapistServiceInput = z.infer<
+  typeof updatePhysiotherapistServiceSchema.shape.body
+>;
+export type RemovePhysiotherapistServiceParam = z.infer<
+  typeof removePhysiotherapistServiceSchema.shape.params
+>;

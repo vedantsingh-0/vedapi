@@ -1,17 +1,21 @@
-import { occupiedStatuses } from "../services/occupied.js";
+import {
+  openings,
+  publicProfile,
+  profileFields,
+} from "../../availability/services/discovery.js";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
 import { authenticate } from "../../auth/middleware/auth.js";
 import { authorize } from "../../auth/middleware/rbac.js";
-import { checkAvailability } from "../../availability/services/availability.js";
-import { indiaDay, indiaTime } from "../../availability/services/india-time.js";
+import { indiaDay } from "../../availability/services/india-time.js";
 
 const router = Router();
 const query = z
   .object({
     serviceId: z.string().cuid(),
+    includeTimes: z.enum(["true", "false"]).optional(),
     scheduledStart: z.string().datetime(),
     durationMinutes: z.coerce.number().int().min(15).max(480),
     page: z.coerce.number().int().min(1).max(1000).default(1),
@@ -60,25 +64,9 @@ router.get("/", authenticate, authorize("PATIENT"), async (req, res, next) => {
             service: { isActive: true, visitType: "CLINIC_VISIT" },
           },
         },
-        introCalls: {
-          none: {
-            status: "CONFIRMED",
-            preferredAt: { gt: new Date(+start - 1800000), lt: end },
-          },
-        },
-        bookings: {
-          none: {
-            status: {
-              in: occupiedStatuses,
-            },
-            scheduledStart: { lt: end },
-            scheduledEnd: { gt: start },
-          },
-        },
       },
       select: {
-        id: true,
-        displayName: true,
+        ...profileFields,
         clinic: {
           select: {
             id: true,
@@ -94,25 +82,35 @@ router.get("/", authenticate, authorize("PATIENT"), async (req, res, next) => {
       take: 100,
     });
     const providers = [];
+    const alternatives = [];
     for (let i = 0; i < candidates.length; i += 8) {
       const checked = await Promise.all(
         candidates.slice(i, i + 8).map(async (p) => {
-          const { available } = await checkAvailability(
-            {
-              date: indiaDay(start),
-              startTime: indiaTime(start),
-              durationMinutes: input.durationMinutes,
+          const day = await openings(p.id, start, input.durationMinutes);
+          return {
+            available: day.available,
+            provider: {
+              ...publicProfile(p),
+              clinic: p.clinic,
+              ...(input.includeTimes === "true" && {
+                availableTimes: day.availableTimes,
+              }),
             },
-            p.id,
-          );
-          return available ? p : null;
+          };
         }),
       );
-      providers.push(...checked.filter((p) => p !== null));
+      for (const match of checked) {
+        if (match.available) providers.push(match.provider);
+        else if (match.provider.availableTimes?.length)
+          alternatives.push(match.provider);
+      }
     }
     const offset = (input.page - 1) * 10;
     res.json({
       providers: providers.slice(offset, offset + 10),
+      ...(input.includeTimes === "true" && {
+        alternatives: alternatives.slice(0, 10),
+      }),
       totalPages: Math.max(1, Math.ceil(providers.length / 10)),
     });
   } catch (e) {

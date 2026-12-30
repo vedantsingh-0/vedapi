@@ -1,5 +1,5 @@
 import { api } from "@/api/client";
-import type { Provider, Service } from "@/visits/api";
+import type { ProviderResults, Service } from "@/visits/api";
 
 export const clinicPrice = "From ₹400 per clinic visit";
 export const visitPrice = "From ₹600 per home visit";
@@ -25,9 +25,9 @@ export type CallData = { calls: IntroCall[]; referralCode?: string };
 const path = "/api/intro-calls";
 export const callsAPI = {
   list: () => api.get<CallData>(path + "/me"),
-  providers: (serviceId: string) =>
-    api.get<{ providers: Provider[] }>(
-      path + "/providers?serviceId=" + encodeURIComponent(serviceId),
+  providers: (serviceId: string, preferredAt: string) =>
+    api.get<ProviderResults>(
+      path + "/providers?" + new URLSearchParams({ serviceId, preferredAt }),
     ),
   request: (input: CallInput) => api.post<{ call: IntroCall }>(path, input),
   change: (id: string, status: Exclude<CallStatus, "REQUESTED">) =>

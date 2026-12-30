@@ -11,6 +11,7 @@ export const findEligibleProvidersSchema = z.object({
     serviceId: z.string().cuid(),
     patientAddressId: z.string().cuid(),
     scheduledStart: z.string().datetime(),
+    includeTimes: z.enum(["true", "false"]).optional(),
     durationMinutes: z.coerce.number().int().positive().max(480),
     page: z.coerce.number().int().positive().default(1),
     limit: z.coerce.number().int().positive().max(50).default(20),
@@ -65,9 +66,21 @@ export const listHomeVisitsQuerySchema = z.object({
   }),
 });
 
-export type HomeVisitIdParam = z.infer<typeof homeVisitIdParamSchema.shape.params>;
-export type FindEligibleProvidersQuery = z.infer<typeof findEligibleProvidersSchema.shape.query>;
-export type AssignProviderInput = z.infer<typeof assignProviderSchema.shape.body>;
-export type HomeVisitActionInput = z.infer<typeof homeVisitActionSchema.shape.body>;
-export type CancelHomeVisitInput = z.infer<typeof cancelHomeVisitSchema.shape.body>;
-export type ListHomeVisitsQuery = z.infer<typeof listHomeVisitsQuerySchema.shape.query>;
+export type HomeVisitIdParam = z.infer<
+  typeof homeVisitIdParamSchema.shape.params
+>;
+export type FindEligibleProvidersQuery = z.infer<
+  typeof findEligibleProvidersSchema.shape.query
+>;
+export type AssignProviderInput = z.infer<
+  typeof assignProviderSchema.shape.body
+>;
+export type HomeVisitActionInput = z.infer<
+  typeof homeVisitActionSchema.shape.body
+>;
+export type CancelHomeVisitInput = z.infer<
+  typeof cancelHomeVisitSchema.shape.body
+>;
+export type ListHomeVisitsQuery = z.infer<
+  typeof listHomeVisitsQuerySchema.shape.query
+>;
