@@ -18,7 +18,11 @@ import {
 } from "../utils/tokens.js";
 import { hashPassword, verifyPassword } from "../utils/password.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import type { RegisterInput, LoginInput } from "../schemas/auth.js";
+import type {
+  RegisterInput,
+  LoginInput,
+  PhoneLoginInput,
+} from "../schemas/auth.js";
 
 export interface AuthTokens {
   accessToken: string;
@@ -41,7 +45,10 @@ export interface UserWithProfile {
   } | null;
 }
 
-async function findAccount({ email, phone }: LoginInput) {
+async function findAccount({
+  email,
+  phone,
+}: Pick<LoginInput, "email" | "phone">) {
   return prisma.user.findUnique({
     where: phone ? { phone, phoneVerified: { not: null } } : { email },
     include: {
@@ -256,8 +263,36 @@ export async function login(
     );
   }
 
+  return finishLogin(user, input.expectedRole, userAgent, ipAddress);
+}
+
+const unavailablePhoneLogin = () =>
+  ApiError.unauthorized(
+    "PHONE_LOGIN_UNAVAILABLE",
+    "Use the verified mobile number on your account, or sign in with your password.",
+  );
+
+export async function phoneLogin(
+  input: PhoneLoginInput,
+  userAgent?: string,
+  ipAddress?: string,
+) {
+  // Check possession first. Do not reveal which numbers have accounts before verification.
+  const proof = await checkPhone(input.phone, input.firebaseIdToken);
+  const user = await findAccount({ phone: input.phone });
+  if (!user || !portalMatches(user.role, false)) throw unavailablePhoneLogin();
+  return finishLogin(user, input.expectedRole, userAgent, ipAddress, proof);
+}
+
+async function finishLogin(
+  user: NonNullable<Awaited<ReturnType<typeof findAccount>>>,
+  expectedRole: LoginInput["expectedRole"],
+  userAgent?: string,
+  ipAddress?: string,
+  proof?: Awaited<ReturnType<typeof checkPhone>>,
+): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
   // A role choice only narrows access. Never use it to assign a role.
-  if (input.expectedRole && user.role !== input.expectedRole) {
+  if (expectedRole && user.role !== expectedRole) {
     throw ApiError.forbidden(
       "ROLE_MISMATCH",
       "This account uses a different role. Select the correct role and sign in again.",
@@ -302,12 +337,40 @@ export async function login(
     );
   }
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { lastLoginAt: new Date() },
+  const tokens = await prisma.$transaction(async (tx) => {
+    if (proof) {
+      // Claim the proof and issue the session atomically. Recheck eligibility
+      // so a concurrent suspension, password reset or phone change cannot win a race.
+      await consumePhone(tx, proof);
+      const current = await tx.user.updateMany({
+        where: {
+          id: user.id,
+          authVersion: user.authVersion,
+          clinicId: user.clinicId,
+          role: user.role,
+          accountStatus: "ACTIVE",
+          phone: user.phone,
+          phoneVerified: { not: null },
+          ...(user.role === "PATIENT"
+            ? { patient: { isActive: true } }
+            : {
+                physiotherapist: {
+                  isActive: true,
+                  verificationStatus: "VERIFIED",
+                },
+              }),
+        },
+        data: { lastLoginAt: new Date() },
+      });
+      if (!current.count) throw unavailablePhoneLogin();
+    } else {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { lastLoginAt: new Date() },
+      });
+    }
+    return generateTokens(user, userAgent, ipAddress, tx);
   });
-
-  const tokens = await generateTokens(user, userAgent, ipAddress);
 
   return {
     user: {

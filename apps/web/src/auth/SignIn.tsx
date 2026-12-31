@@ -28,6 +28,11 @@ type SignupOptions = {
 };
 type PhoneChallenge = Awaited<ReturnType<typeof startPhone>>;
 type Props = {
+  loginWithOtp: (
+    phone: string,
+    firebaseIdToken: string,
+    expectedRole: PortalRole,
+  ) => Promise<void>;
   login: (
     contact: string,
     password: string,
@@ -46,6 +51,7 @@ type Props = {
 };
 export function SignIn({
   login,
+  loginWithOtp,
   registerPatient,
   demo = false,
   from,
@@ -79,13 +85,19 @@ export function SignIn({
   const [contact, setContact] = useState("");
   const [byEmail, setByEmail] = useState(demo);
   const [options, setOptions] = useState<SignupOptions | null>(null);
+  const [preferPassword, setPreferPassword] = useState(false);
+  const signingIn = !demo && !verifying && !uploading;
+  const canUseOtp =
+    signingIn && !byEmail && !!options?.phoneVerification && !!options.firebase;
+  const otpLogin = canUseOtp && !preferPassword;
+  const needsCode = verifying || otpLogin;
   const available = byEmail
     ? options?.emailVerification
     : options?.phoneVerification;
   const channel = byEmail ? "email" : "phone";
   const target = byEmail ? contact.trim().toLowerCase() : contact.trim();
   useEffect(() => {
-    if (!verifying) return;
+    if (demo || uploading) return;
     let current = true;
     setOptions(null);
     api
@@ -96,13 +108,15 @@ export function SignIn({
       .catch(() => {
         if (current)
           setError(
-            "Could not check verification options. Refresh this page to try again.",
+            verifying
+              ? "Could not check verification options. Refresh this page to try again."
+              : "Could not check OTP availability. Use your password or refresh to try again.",
           );
       });
     return () => {
       current = false;
     };
-  }, [verifying]);
+  }, [verifying, demo, uploading]);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [reveal, setReveal] = useState(false);
@@ -125,7 +139,11 @@ export function SignIn({
       challenge.current?.dispose();
       challenge.current = null;
     };
-  }, [contact, byEmail, registering, recovering, role, uploading]);
+  }, [contact, byEmail, registering, recovering, role, uploading, otpLogin]);
+  const codeInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (otpLogin && sentTo && !busy) codeInput.current?.focus();
+  }, [otpLogin, sentTo, busy]);
   useEffect(() => {
     if (!resendAt) return;
     const timer = setTimeout(
@@ -144,7 +162,7 @@ export function SignIn({
       );
     else {
       if (!options?.firebase || !captcha.current)
-        throw new Error("Mobile signup unavailable");
+        throw new Error("Mobile verification unavailable");
       const { startPhone } = await import("./firebasePhone");
       const next = await startPhone(options.firebase, target, captcha.current);
       if (current !== generation.current.value) {
@@ -175,6 +193,10 @@ export function SignIn({
           return "That code is incorrect. Check it and try again.";
         case "auth/code-expired":
         case "auth/session-expired":
+          challenge.current?.dispose();
+          challenge.current = null;
+          setSentTo("");
+          setCode("");
           return "This code expired. Request a new one.";
         case "auth/too-many-requests":
         case "auth/quota-exceeded":
@@ -199,26 +221,31 @@ export function SignIn({
   }
   const action = busy
     ? "Please wait…"
-    : verifying
+    : otpLogin
       ? sentTo
-        ? (byEmail ? "Verify email and " : "Verify mobile and ") +
-          (recovering
-            ? "reset password"
-            : applying
-              ? "submit application"
-              : "create account")
-        : byEmail
-          ? "Send email code"
-          : "Get test code"
-      : uploading
-        ? "Submit for verification"
-        : "Sign in";
+        ? "Verify OTP and sign in"
+        : "Get test code"
+      : verifying
+        ? sentTo
+          ? (byEmail ? "Verify email and " : "Verify mobile and ") +
+            (recovering
+              ? "reset password"
+              : applying
+                ? "submit application"
+                : "create account")
+          : byEmail
+            ? "Send email code"
+            : "Get test code"
+        : uploading
+          ? "Submit for verification"
+          : "Sign in";
   const home = demo ? "/login" : "/";
   function choose(next: PortalRole) {
     if (next === role && !verifying && !uploading) return;
     setParams({ role: next.toLowerCase() }, { replace: true });
     setContact("");
     setByEmail(false);
+    setPreferPassword(false);
     setPassword("");
     setConfirm("");
     setReveal(false);
@@ -237,6 +264,7 @@ export function SignIn({
       },
     );
     setResetDone(false);
+    setPreferPassword(false);
     setAcademic(false);
     setSubmitted(false);
     setError("");
@@ -262,11 +290,14 @@ export function SignIn({
     }
     setBusy(true);
     try {
-      if (verifying && !sentTo) {
+      if (needsCode && !sentTo) {
         if (available) await send();
         return;
       }
-      if (recovering) {
+      if (otpLogin) {
+        const proof = await challenge.current!.confirm(code);
+        await loginWithOtp(target, proof, role);
+      } else if (recovering) {
         const proof = byEmail ? code : await challenge.current!.confirm(code);
         await api.post(
           "/api/auth/recovery/reset",
@@ -364,7 +395,7 @@ export function SignIn({
       else await login(target, password, role);
     } catch (err) {
       setError(
-        verifying && !byEmail
+        needsCode && !byEmail
           ? verificationError(err)
           : err instanceof ApiError
             ? err.message
@@ -448,11 +479,33 @@ export function SignIn({
               </button>
             </div>
           )}
-          {!demo && !verifying && !uploading && (
-            <p className="vd-tab-note">
-              Each tab has its own login. To use both dashboards, sign in
-              separately in each tab.
-            </p>
+          {canUseOtp && (
+            <div className="vd-method" role="group" aria-label="Sign-in method">
+              <button
+                type="button"
+                aria-pressed={otpLogin}
+                disabled={busy}
+                onClick={() => {
+                  setPreferPassword(false);
+                  setPassword("");
+                  setReveal(false);
+                  setError("");
+                }}
+              >
+                Sign in with OTP
+              </button>
+              <button
+                type="button"
+                aria-pressed={!otpLogin}
+                disabled={busy}
+                onClick={() => {
+                  setPreferPassword(true);
+                  setError("");
+                }}
+              >
+                Use password
+              </button>
+            </div>
           )}
           {demo && (
             <p className="vd-demo">
@@ -547,7 +600,11 @@ export function SignIn({
                         type="button"
                         onClick={() => {
                           setByEmail(!byEmail);
+                          setPreferPassword(false);
                           setContact("");
+                          setPassword("");
+                          setConfirm("");
+                          setReveal(false);
                           setError("");
                         }}
                       >
@@ -564,7 +621,11 @@ export function SignIn({
                       type={byEmail ? "email" : "tel"}
                       inputMode={byEmail ? "email" : "tel"}
                       autoComplete={
-                        registering ? (byEmail ? "email" : "tel") : "username"
+                        registering || otpLogin
+                          ? byEmail
+                            ? "email"
+                            : "tel"
+                          : "username"
                       }
                       pattern={
                         byEmail
@@ -591,12 +652,14 @@ export function SignIn({
                       onChange={(e) => setContact(e.target.value)}
                     />
                   </span>
-                  {verifying && !byEmail && options?.firebase && (
+                  {needsCode && !byEmail && options?.firebase && (
                     <>
                       <p className="vd-field-help">
                         {options.firebase.mode === "emulator"
                           ? "Local test only. Enter a sample Indian number. Get the code from the Firebase terminal."
-                          : "Testing only. Use a Firebase test number and the code provided by your administrator."}{" "}
+                          : otpLogin
+                            ? "Use a verified Firebase test number on your account and its preset code."
+                            : "Testing only. Use a Firebase test number and the code provided by your administrator."}{" "}
                         No SMS will be sent.
                       </p>
                       <div ref={captcha} />
@@ -613,13 +676,16 @@ export function SignIn({
                     </p>
                   )}
                 </div>
-                {verifying && sentTo && (
+                {needsCode && sentTo && (
                   <div className="vd-code">
                     <label htmlFor={channel + "Code"}>
-                      {byEmail ? "Email" : "Test"} verification code
+                      {otpLogin
+                        ? "One-time code (OTP)"
+                        : (byEmail ? "Email" : "Test") + " verification code"}
                       <span className="vd-input">
                         <input
                           id={channel + "Code"}
+                          ref={codeInput}
                           required
                           autoComplete="one-time-code"
                           inputMode="numeric"
@@ -651,7 +717,7 @@ export function SignIn({
                     </button>
                   </div>
                 )}
-                {(!recovering || sentTo) && (
+                {!otpLogin && (!recovering || sentTo) && (
                   <label htmlFor="password">
                     {recovering ? "New password" : "Password"}
                     <span className="vd-input">
@@ -672,7 +738,10 @@ export function SignIn({
                             ? "At least 8 characters"
                             : "Enter your password"
                         }
-                        onChange={(e) => setPassword(e.target.value)}
+                        onChange={(e) => {
+                          if (signingIn && !byEmail) setPreferPassword(true);
+                          setPassword(e.target.value);
+                        }}
                       />
                       <button
                         type="button"
@@ -735,7 +804,7 @@ export function SignIn({
                 <button
                   type="submit"
                   className="primary"
-                  disabled={busy || (verifying && !available)}
+                  disabled={busy || (needsCode && !available)}
                 >
                   {action}
                   <ArrowRight />
@@ -743,7 +812,7 @@ export function SignIn({
               )}
             </form>
           )}
-          {!demo && !verifying && !uploading && (
+          {signingIn && !otpLogin && (
             <p className="vd-switch">
               <button
                 type="button"

@@ -39,7 +39,7 @@ function configure() {
   vi.stubEnv("VEDAPI_FIREBASE_TEST_PHONES", phone + ",+919000000009");
 }
 beforeEach(() => {
-  phone = "+91900000000" + ++index;
+  phone = "+9190000" + String(++index).padStart(5, "0");
   body.phone = phone;
   configure();
   vi.spyOn(auth, "verifyIdToken").mockImplementation(async (token) => {
@@ -184,8 +184,8 @@ it("limits hosted signups to test numbers without returning the allowlist", asyn
   }).expect(400);
   expect(auth.verifyIdToken).not.toHaveBeenCalled();
 });
-it("prevents replay across concurrent attempts and does not approve clinicians", async () => {
-  const applicant = {
+function application() {
+  return {
     ...body,
     firebaseIdToken,
     role: "PHYSIOTHERAPIST",
@@ -197,6 +197,12 @@ it("prevents replay across concurrent attempts and does not approve clinicians",
       documents: {},
     },
   };
+}
+
+it("prevents replay across concurrent attempts and does not approve clinicians", async () => {
+  const applicant = application();
+  const original = claims();
+  vi.mocked(auth.verifyIdToken).mockResolvedValue(original);
   const results = await Promise.all([
     post("register", applicant),
     post("register", applicant),
@@ -208,8 +214,8 @@ it("prevents replay across concurrent attempts and does not approve clinicians",
   await post("login", { phone, password }).expect(403);
   const newPassword = randomUUID();
   vi.mocked(auth.verifyIdToken).mockResolvedValue({
-    ...claims(),
-    auth_time: claims().auth_time - 2,
+    ...original,
+    auth_time: original.auth_time - 2,
   });
   await post("recovery/reset", {
     phone,
@@ -244,6 +250,11 @@ it("requires a fresh phone proof, rotates the password and invalidates every ses
     201,
   );
   const second = await post("login", { phone, password }).expect(200);
+  vi.mocked(auth.verifyIdToken).mockResolvedValue({
+    ...original,
+    auth_time: original.auth_time - 3,
+  });
+  const otp = await post("phone-login", otpLogin()).expect(200);
   const next = randomUUID();
   const reset = { phone: phone.slice(-10), firebaseIdToken, password: next };
   await post("recovery/reset", reset).expect(400);
@@ -265,7 +276,7 @@ it("requires a fresh phone proof, rotates the password and invalidates every ses
   expect(results.find((r) => r.status === 200)?.body).toEqual({
     message: "Password updated. Sign in again.",
   });
-  for (const session of [initial.body, second.body]) {
+  for (const session of [initial.body, second.body, otp.body]) {
     await request(app)
       .get("/api/auth/me")
       .set("Authorization", "Bearer " + session.accessToken)
@@ -300,4 +311,135 @@ it("does not recover accounts with an unverified phone or a suspended status", a
     data: { phoneVerified: new Date(), accountStatus: "SUSPENDED" },
   });
   await post("recovery/reset", reset).expect(400);
+});
+
+function otpLogin(expectedRole = "PATIENT") {
+  return { phone: phone.slice(-10), firebaseIdToken, expectedRole };
+}
+
+it("issues a normal patient session once per fresh verification, never from the signup proof", async () => {
+  const first = { ...claims(), auth_time: claims().auth_time - 5 };
+  vi.mocked(auth.verifyIdToken).mockResolvedValue(first);
+  const registration = await post("register", {
+    ...body,
+    firebaseIdToken,
+  }).expect(201);
+  await post("phone-login", otpLogin()).expect(400);
+  vi.mocked(auth.verifyIdToken).mockResolvedValue({
+    ...first,
+    auth_time: first.auth_time + 1,
+  });
+  await post("phone-login", otpLogin("PHYSIOTHERAPIST")).expect(403);
+  const attempts = await Promise.all([
+    post("phone-login", otpLogin()),
+    post("phone-login", otpLogin()),
+  ]);
+  expect(attempts.map((r) => r.status).sort()).toEqual([200, 400]);
+  const session = attempts.find((r) => r.status === 200)!;
+  expect(session.headers["cache-control"]).toBe("no-store");
+  expect(session.body.user.id).toBe(registration.body.user.id);
+  expect(session.body.user.role).toBe("PATIENT");
+  expect(JSON.stringify(session.body)).not.toContain(firebaseIdToken);
+  await request(app)
+    .get("/api/auth/me")
+    .set("Authorization", "Bearer " + session.body.accessToken)
+    .expect(200);
+  await post("recovery/reset", {
+    phone,
+    firebaseIdToken,
+    password: randomUUID(),
+  }).expect(400);
+  await post("refresh", { refreshToken: session.body.refreshToken }).expect(
+    200,
+  );
+  await post("login", { phone, password }).expect(200);
+});
+
+it("does not create accounts or accept raw codes, staff roles or unverified numbers", async () => {
+  const input = otpLogin();
+  await post("phone-login", {
+    ...input,
+    firebaseIdToken: undefined,
+    code: "123456",
+  }).expect(400);
+  await post("phone-login", { ...input, expectedRole: "RECEPTIONIST" }).expect(
+    400,
+  );
+  await post("phone-login", { ...input, role: "PLATFORM_ADMIN" }).expect(400);
+  await post("phone-login", { ...input, password }).expect(400);
+  await post("phone-login", { ...input, firebaseIdToken: "incorrect" }).expect(
+    400,
+  );
+  const missing = await post("phone-login", input).expect(401);
+  expect(await prisma.user.count({ where: { phone } })).toBe(0);
+  await post("register", { ...body, firebaseIdToken }).expect(201);
+  await prisma.user.update({
+    where: { phone },
+    data: { email, phoneVerified: null },
+  });
+  const unverified = await post("phone-login", input).expect(401);
+  expect(unverified.body).toEqual(missing.body);
+  await prisma.user.update({
+    where: { phone },
+    data: { phoneVerified: new Date(), role: "RECEPTIONIST" },
+  });
+  const staff = await post("phone-login", input).expect(401);
+  expect(staff.body).toEqual(missing.body);
+});
+
+it("allows only active approved physiotherapists with a fresh proof", async () => {
+  const first = { ...claims(), auth_time: claims().auth_time - 5 };
+  vi.mocked(auth.verifyIdToken).mockResolvedValue(first);
+  const applicant = await post("register", application()).expect(201);
+  const input = otpLogin("PHYSIOTHERAPIST");
+  vi.mocked(auth.verifyIdToken).mockResolvedValue({
+    ...first,
+    auth_time: first.auth_time + 1,
+  });
+  await post("phone-login", input).expect(403);
+  await prisma.user.update({
+    where: { phone },
+    data: {
+      accountStatus: "ACTIVE",
+      physiotherapist: {
+        update: { verificationStatus: "VERIFIED", verifiedAt: new Date() },
+      },
+    },
+  });
+  await post("phone-login", otpLogin()).expect(403);
+  const session = await post("phone-login", input).expect(200);
+  expect(session.body.user.id).toEqual(applicant.body.user.id);
+  expect(session.body.user.role).toBe("PHYSIOTHERAPIST");
+  vi.mocked(auth.verifyIdToken).mockResolvedValue({
+    ...first,
+    auth_time: first.auth_time + 2,
+  });
+  await prisma.user.update({
+    where: { phone },
+    data: { physiotherapist: { update: { isActive: false } } },
+  });
+  await post("phone-login", input).expect(403);
+  await prisma.user.update({
+    where: { phone },
+    data: { accountStatus: "SUSPENDED" },
+  });
+  await post("phone-login", input).expect(403);
+});
+
+it("rejects a stale, unrelated or disabled verification before looking up an account", async () => {
+  const input = otpLogin();
+  const current = claims();
+  for (const proof of [
+    { ...current, auth_time: current.auth_time - 600 },
+    { ...current, phone_number: "+919000000009" },
+    {
+      ...current,
+      firebase: { ...current.firebase, sign_in_provider: "password" },
+    },
+  ]) {
+    vi.mocked(auth.verifyIdToken).mockResolvedValue(proof);
+    await post("phone-login", input).expect(400);
+  }
+  vi.stubEnv("VEDAPI_FIREBASE_MODE", "");
+  await post("phone-login", input).expect(503);
 });

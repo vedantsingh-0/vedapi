@@ -45,6 +45,7 @@ const render = (current: AuthUser | null, url = "/admin") =>
         value={{
           user: current,
           login: vi.fn(),
+          loginWithOtp: vi.fn(),
           logout: vi.fn(),
           loading: false,
           error: null,

@@ -1,5 +1,5 @@
 import { documentsSchema } from "../../physiotherapist/documents.js";
-import { contactFields, hasContact, passwordInput } from "./contact.js";
+import { contactFields, hasContact, mobile, passwordInput } from "./contact.js";
 import { z } from "zod";
 
 const newPassword = passwordInput.refine((value) => value.length >= 8);
@@ -83,6 +83,16 @@ export const registerSchema = z.object({
     ),
 });
 
+export const phoneLoginSchema = z.object({
+  body: z
+    .object({
+      phone: mobile,
+      firebaseIdToken: z.string().min(1).max(8192),
+      expectedRole: z.enum(["PATIENT", "PHYSIOTHERAPIST"]),
+    })
+    .strict(),
+});
+
 export const loginSchema = z.object({
   body: z
     .object({
@@ -108,5 +118,6 @@ export const logoutSchema = z.object({
 
 export type RegisterInput = z.infer<typeof registerSchema.shape.body>;
 export type LoginInput = z.infer<typeof loginSchema.shape.body>;
+export type PhoneLoginInput = z.infer<typeof phoneLoginSchema.shape.body>;
 export type RefreshInput = z.infer<typeof refreshSchema.shape.body>;
 export type LogoutInput = z.infer<typeof logoutSchema.shape.body>;

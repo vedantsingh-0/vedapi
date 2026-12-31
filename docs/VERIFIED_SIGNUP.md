@@ -1,4 +1,4 @@
-# Vedapi: mobile-first signup, recovery and private staging
+# Vedapi: mobile-first signup, OTP sign-in, recovery and private staging
 
 This change is for review, not a live launch. Keep Railway staging private, use fictional
 records, and leave the existing service on its current revision until at least one delivery
@@ -10,17 +10,22 @@ channel can be tested. Never use the staging database for real patients.
   or email. No email is required for mobile users. The API normalizes equivalent Indian
   formats to +91 and stores no placeholder email. Email-only users can still sign in with
   their email. Do not infer a login phone from callback numbers or patient records.
-- **Phone signup is test-only.** Firebase Phone Auth verifies the code in the browser.
+- **Phone verification is test-only.** Firebase Phone Auth verifies the code in the browser.
   Vedapi's API checks the project, signature, phone provider, exact number, expiry and
   original sign-in time. The proof is valid for less than ten minutes, consumed in the same
-  database transaction as account creation or password reset, and is not a Vedapi login token. No raw token
-  or code is stored in the database. The browser signs out of Firebase after verification.
+  database transaction as account creation, OTP sign-in or password reset, and is not a
+  Vedapi login token. No raw token or code is stored in the database. The browser signs out of Firebase after verification.
 - Email still uses a six-digit code for ten minutes, one use and five attempts. A new code
   invalidates the previous code. The email budget is one send per minute, five per recipient
   per hour and 120 total per hour. Only keyed digests are stored.
-- A password is required for later sign-in. The portal still checks user role, account
-  status and clinician approval. Admins and receptionists continue using the staff page.
-  Phone-based applicants can upload a missing certificate using the same credentials.
+- Patients and approved physiotherapists with a verified mobile login can choose
+  **Sign in with OTP**. Select the role, enter the registered fictional number, select
+  **Get test code** and enter its preset code (emulator: use the terminal code). Select
+  **Verify OTP and sign in**. No SMS is sent. Only the verified Firebase proof, number and
+  expected role go to `POST /api/auth/phone-login`. This never creates or links an account.
+  The API checks active status, approval and the verified login number before issuing the
+  usual tab session. **Use password** and **Use email instead** remain available. Staff
+  use the staff page. Applicants still need a password to upload a missing certificate.
 - The login and pending-document attempt limiter is process-local (one replica), not
   a distributed security service. It resets on restart. Add upstream request and spending
   controls before public rollout. Do not create duplicate accounts to switch login methods.
@@ -57,8 +62,9 @@ Use two terminals in the repo root:
    the code from terminal 1 into the form. No SMS is delivered. Use a different fictional
    number for each test account. The emulator accepts arbitrary sample numbers; do not
    enter real patient information. Only the local emulator uses unsigned tokens.
-4. Try an incorrect code, change the number, retry, refresh, then sign in with the number
-   and password. Stop both processes with Ctrl+C and run `bash scripts/vedapi-local.sh stop`.
+4. Try an incorrect code, change the number, retry and refresh. Sign out, test OTP sign-in
+   with a fresh proof, then try password login. Stop both processes with Ctrl+C and run
+   `bash scripts/vedapi-local.sh stop`.
    For a local physiotherapist application, set a **local-only** random document key
    (`VEDAPI_DOCUMENT_KEY`, 32 random bytes in base64) and keep it stable for that database.
    Never use a production key. Do not start the emulator on a public network.
@@ -116,13 +122,14 @@ checks pass. No real SMS, no billing upgrade, no production credentials.
    Confirm the restricted service role can
    insert and read proofs and delete only expired markers. New tables require RLS and no
    anonymous access. Do not run an older client on a database with mobile-only accounts.
-6. Deploy only the reviewed `review/firebase-phone` revision to private staging with
+6. Deploy only the reviewed `review/otp-login` revision to private staging with
    `/deploy/railway-staging.json`. Do not merge into main. Check that /login and
    /api/auth/signup-options return 401 without gateway access; /api/health is public.
    Verify the gateway, /api/health, /api/auth/signup-options and the browser flow on
    HTTPS. Check that the allowlist rejects another number and that an incorrect code, an
-   expired or replayed proof, and a mismatched phone cannot create an account. Check the
-   patient and clinician flows separately. Check that a reset rejects the old password and
+   expired or replayed proof, and a mismatched phone cannot create an account or sign in.
+   Check both roles, including denial for a pending clinician. No new migration is required
+   for OTP sign-in on a database with the three migrations above. Check that a reset rejects the old password and
    both old tokens, with no bypass of clinician approval. Test legacy email login without OTP.
    A test OTP does not establish actual SMS delivery. Before rollback, check that the prior
    version handles mobile-only users and invalidated sessions; do not revert to an earlier
@@ -131,7 +138,7 @@ checks pass. No real SMS, no billing upgrade, no production credentials.
 ## Before a public release
 
 - This branch intentionally refuses to start with the test provider outside staging.
-  Real phone signup requires a separate production project, consent and privacy notices,
+  Real phone signup and OTP sign-in require a separate production project, consent and privacy notices,
   a billing decision, a production-only mode, and a tested SMS region policy and abuse
   controls. Confirm local requirements for your business before inviting patients. Verify
   actual delivery to a consenting handset before launch. Billing alerts are not spend caps.

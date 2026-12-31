@@ -6,7 +6,8 @@ import { SignIn } from "@/auth/SignIn";
 import { RoleNotice } from "@/auth/RoleNotice";
 
 export default function LoginPage() {
-  const { user, login, registerPatient, loading, error } = useAuth();
+  const { user, login, loginWithOtp, registerPatient, loading, error } =
+    useAuth();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
   const requested = new URLSearchParams(location.search)
@@ -29,6 +30,7 @@ export default function LoginPage() {
       from={from}
       sessionError={error}
       login={login}
+      loginWithOtp={loginWithOtp}
       registerPatient={registerPatient}
     />
   );

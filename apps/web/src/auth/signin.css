@@ -238,7 +238,8 @@
   }
 }
 
-.vd-roles {
+.vd-roles,
+.vd-method {
   display: grid;
   grid-template-columns: 1fr 1.3fr;
   gap: 5px;
@@ -247,7 +248,12 @@
   border-radius: 14px;
   margin: 1.4rem 0 1rem;
 }
-.vd-roles button {
+.vd-method {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0 0 1rem;
+}
+.vd-roles button,
+.vd-method button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -260,13 +266,15 @@
   border: 1px solid transparent;
   border-radius: 10px;
 }
-.vd-roles button[aria-pressed="true"] {
+.vd-roles button[aria-pressed="true"],
+.vd-method button[aria-pressed="true"] {
   background: white;
   color: #095e4e;
   box-shadow: 0 2px 8px #193e3420;
   border-color: #d5e6dd;
 }
-.vd-roles button:hover {
+.vd-roles button:hover,
+.vd-method button:hover {
   color: #084739;
 }
 .vd-roles svg {
@@ -275,7 +283,8 @@
   flex: none;
 }
 @media (max-width: 420px) {
-  .vd-roles button {
+  .vd-roles button,
+  .vd-method button {
     font-size: 0.84rem;
     gap: 5px;
   }

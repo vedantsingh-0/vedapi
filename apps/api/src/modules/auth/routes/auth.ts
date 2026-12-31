@@ -11,6 +11,7 @@ import { Router } from "express";
 import {
   registerController,
   loginController,
+  phoneLoginController,
   refreshController,
   logoutController,
   logoutAllController,
@@ -21,6 +22,7 @@ import { authenticate } from "../middleware/auth.js";
 import {
   registerSchema,
   loginSchema,
+  phoneLoginSchema,
   refreshSchema,
   logoutSchema,
 } from "../schemas/auth.js";
@@ -90,6 +92,12 @@ router.post(
 );
 router.post("/staff/refresh", validate(refreshSchema), refreshController);
 router.post("/login", validate(loginSchema), limitAttempts, loginController);
+router.post(
+  "/phone-login",
+  validate(phoneLoginSchema),
+  limitAttempts,
+  phoneLoginController,
+);
 router.post("/refresh", validate(refreshSchema), refreshController);
 router.post("/logout", validate(logoutSchema), logoutController);
 router.post("/logout-all", authenticate, logoutAllController);

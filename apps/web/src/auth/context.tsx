@@ -108,6 +108,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [clear, loadMe]);
 
+  const openSession = useCallback((res: LoginResponse) => {
+    setTokens(res.accessToken, res.refreshToken);
+    setUser(res.user);
+  }, []);
+
   const login = useCallback(
     async (contact: string, password: string, expectedRole?: PortalRole) => {
       setError(null);
@@ -116,10 +121,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         { ...identity(contact), password, expectedRole },
         false, // unauthenticated
       );
-      setTokens(res.accessToken, res.refreshToken);
-      setUser(res.user);
+      openSession(res);
     },
-    [],
+    [openSession],
+  );
+
+  const loginWithOtp = useCallback(
+    async (
+      phone: string,
+      firebaseIdToken: string,
+      expectedRole: PortalRole,
+    ) => {
+      setError(null);
+      const res = await api.post<LoginResponse>(
+        "/api/auth/phone-login",
+        { phone, firebaseIdToken, expectedRole },
+        false,
+      );
+      openSession(res);
+    },
+    [openSession],
   );
 
   const registerPatient = useCallback(
@@ -168,11 +189,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       error,
       login,
+      loginWithOtp,
       registerPatient,
       logout,
       refreshUser,
     }),
-    [user, loading, error, login, registerPatient, logout, refreshUser],
+    [
+      user,
+      loading,
+      error,
+      login,
+      loginWithOtp,
+      registerPatient,
+      logout,
+      refreshUser,
+    ],
   );
 
   if (restoreFailed)

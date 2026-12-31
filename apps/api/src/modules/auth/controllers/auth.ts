@@ -2,13 +2,18 @@ import type { Request, Response, NextFunction } from "express";
 import {
   register,
   login,
+  phoneLogin,
   refresh,
   logout,
   logoutAll,
   getCurrentUser,
 } from "../services/auth.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import { loginSchema, registerSchema } from "../schemas/auth.js";
+import {
+  loginSchema,
+  phoneLoginSchema,
+  registerSchema,
+} from "../schemas/auth.js";
 
 export async function registerController(
   req: Request,
@@ -54,15 +59,35 @@ export async function loginController(
       req.path === "/staff/login",
     );
 
-    res.json({
-      message: "Login successful",
-      user: result.user,
-      accessToken: result.tokens.accessToken,
-      refreshToken: result.tokens.refreshToken,
-    });
+    sendSession(res, result);
   } catch (error) {
     next(error);
   }
+}
+
+export async function phoneLoginController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const result = await phoneLogin(
+      phoneLoginSchema.shape.body.parse(req.body),
+      req.headers["user-agent"],
+      req.ip || req.socket.remoteAddress,
+    );
+    sendSession(res, result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+function sendSession(res: Response, result: Awaited<ReturnType<typeof login>>) {
+  res.json({
+    message: "Login successful",
+    user: result.user,
+    ...result.tokens,
+  });
 }
 
 export async function refreshController(

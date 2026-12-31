@@ -94,6 +94,7 @@ describe("Independent tab sessions", () => {
         loading: false,
         error: null,
         login: vi.fn(),
+        loginWithOtp: vi.fn(),
         logout: vi.fn(),
         refreshUser: vi.fn(),
         registerPatient: vi.fn(),

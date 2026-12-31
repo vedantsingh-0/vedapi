@@ -125,7 +125,7 @@ export async function consumePhone(
 ) {
   const now = new Date();
   if (proof.expiresAt <= now) throw invalid();
-  // The same transaction creates the account or resets its password. A failure rolls this back.
+  // Account creation, sign-in and password reset share this single-use check.
   await tx.phoneProof.deleteMany({ where: { expiresAt: { lt: now } } });
   const used = await tx.phoneProof.createMany({
     data: proof,

@@ -82,6 +82,7 @@ describe("Patient dashboard", () => {
         <MemoryRouter initialEntries={[url]}>
           <SignIn
             login={async () => {}}
+            loginWithOtp={async () => {}}
             registerPatient={async () => {}}
             demo={demo}
           />
