@@ -1,5 +1,7 @@
 import { addMissingDocuments } from "../../physiotherapist/documents.js";
 import { allowTestNumber } from "../services/firebase.js";
+import { resetPassword } from "../services/recovery.js";
+import { resetSchema } from "../schemas/auth.js";
 import { sendCode } from "../services/verification.js";
 import { signupOptions } from "../services/delivery.js";
 import { emailAddress, mobile } from "../schemas/contact.js";
@@ -32,7 +34,26 @@ router.use((_req, res, next) => {
 router.get("/signup-options", (_req, res) => {
   res.json(signupOptions());
 });
-router.post("/email-code", (req, res, next) => {
+router.post("/recovery/email-code", limitSignup, (req, res, next) => {
+  const { email } = z.object({ email: emailAddress }).strict().parse(req.body);
+  // Same delivery and response for every valid address. No account lookup here.
+  void sendCode(email, "recovery")
+    .then(() =>
+      res.status(202).json({ message: "Check your email for a reset code." }),
+    )
+    .catch(next);
+});
+router.post(
+  "/recovery/reset",
+  validate(resetSchema),
+  limitSignup,
+  (req, res, next) => {
+    void resetPassword(resetSchema.shape.body.parse(req.body))
+      .then(() => res.json({ message: "Password updated. Sign in again." }))
+      .catch(next);
+  },
+);
+router.post("/email-code", limitSignup, (req, res, next) => {
   const { email } = z.object({ email: emailAddress }).strict().parse(req.body);
   void sendCode(email)
     .then(() =>

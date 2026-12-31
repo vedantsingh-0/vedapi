@@ -91,11 +91,20 @@ describe("Patient dashboard", () => {
     expect(render("/login", false)).toContain("current-password");
     for (const role of ["patient", "physiotherapist"]) {
       const login = render("/login?role=" + role, false);
+      expect(login).toContain("Forgot password?");
+      const reset = render("/login?mode=recover&role=" + role, false);
+      expect(reset).toContain("Reset password");
+      expect(reset).toContain("Mobile number");
+      expect(reset).toContain("Use email instead");
+      expect(reset).not.toContain("Full name");
+      expect(reset).not.toContain("Professional registration number");
+      expect(reset).not.toContain('name="password"');
       expect(login).not.toContain('href="/admin"');
       expect(login).not.toContain('href="/receptionist"');
       expect(login).not.toContain('href="/staff"');
     }
     const preview = render("/login", true);
+    expect(preview).not.toContain("Forgot password?");
     expect(preview).toContain("fieldset disabled");
     expect(preview).toContain("Open patient demo");
     const physio = render("/login?role=physiotherapist", true);

@@ -106,6 +106,7 @@ export async function authenticate(
         where: {
           id: payload.sub,
           role: "PHYSIOTHERAPIST",
+          authVersion: payload.authVersion ?? 0,
           clinicId: payload.clinicId,
           accountStatus: "ACTIVE",
           physiotherapist: { isActive: true, verificationStatus: "VERIFIED" },
@@ -132,6 +133,7 @@ export async function authenticate(
         where: {
           id: payload.sub,
           role: "PATIENT",
+          authVersion: payload.authVersion ?? 0,
           accountStatus: "ACTIVE",
           clinicId: payload.clinicId,
         },

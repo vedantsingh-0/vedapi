@@ -53,6 +53,9 @@ export function SignIn({
 }: Props) {
   const [params, setParams] = useSearchParams();
   const registering = !demo && params.get("mode") === "register";
+  const recovering = !demo && params.get("mode") === "recover";
+  const verifying = registering || recovering;
+  const [resetDone, setResetDone] = useState(false);
   const role = signInRole(params.get("role"), registering ? undefined : from);
   const patient = role === "PATIENT";
   const uploading = !demo && !patient && params.get("mode") === "documents";
@@ -60,12 +63,14 @@ export function SignIn({
   useEffect(() => {
     document.title =
       "Vedapi | " +
-      (applying
-        ? "Physiotherapist application"
-        : registering
-          ? "Create a patient account"
-          : "Sign in");
-  }, [registering, applying]);
+      (recovering
+        ? "Reset password"
+        : applying
+          ? "Physiotherapist application"
+          : registering
+            ? "Create a patient account"
+            : "Sign in");
+  }, [registering, applying, recovering]);
   const [referral, setReferral] = useState(
     params.get("ref")?.slice(0, 12).toUpperCase() ?? "",
   );
@@ -80,7 +85,7 @@ export function SignIn({
   const channel = byEmail ? "email" : "phone";
   const target = byEmail ? contact.trim().toLowerCase() : contact.trim();
   useEffect(() => {
-    if (!registering) return;
+    if (!verifying) return;
     let current = true;
     setOptions(null);
     api
@@ -91,13 +96,13 @@ export function SignIn({
       .catch(() => {
         if (current)
           setError(
-            "Could not check signup options. Refresh this page to try again.",
+            "Could not check verification options. Refresh this page to try again.",
           );
       });
     return () => {
       current = false;
     };
-  }, [registering]);
+  }, [verifying]);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [reveal, setReveal] = useState(false);
@@ -120,7 +125,7 @@ export function SignIn({
       challenge.current?.dispose();
       challenge.current = null;
     };
-  }, [contact, byEmail, registering, role, uploading]);
+  }, [contact, byEmail, registering, recovering, role, uploading]);
   useEffect(() => {
     if (!resendAt) return;
     const timer = setTimeout(
@@ -132,7 +137,11 @@ export function SignIn({
   async function send() {
     const current = generation.current.value;
     if (byEmail)
-      await api.post("/api/auth/email-code", { email: target }, false);
+      await api.post(
+        recovering ? "/api/auth/recovery/email-code" : "/api/auth/email-code",
+        { email: target },
+        false,
+      );
     else {
       if (!options?.firebase || !captcha.current)
         throw new Error("Mobile signup unavailable");
@@ -190,10 +199,14 @@ export function SignIn({
   }
   const action = busy
     ? "Please wait…"
-    : registering
+    : verifying
       ? sentTo
         ? (byEmail ? "Verify email and " : "Verify mobile and ") +
-          (applying ? "submit application" : "create account")
+          (recovering
+            ? "reset password"
+            : applying
+              ? "submit application"
+              : "create account")
         : byEmail
           ? "Send email code"
           : "Get test code"
@@ -202,26 +215,28 @@ export function SignIn({
         : "Sign in";
   const home = demo ? "/login" : "/";
   function choose(next: PortalRole) {
-    if (next === role && !registering && !uploading) return;
+    if (next === role && !verifying && !uploading) return;
     setParams({ role: next.toLowerCase() }, { replace: true });
     setContact("");
     setByEmail(false);
     setPassword("");
     setConfirm("");
     setReveal(false);
+    setResetDone(false);
     setAcademic(false);
     setSubmitted(false);
     setError("");
   }
   function toggle() {
     setParams(
-      registering || uploading
+      verifying || uploading
         ? { role: role.toLowerCase() }
         : { mode: "register", role: role.toLowerCase() },
       {
         replace: true,
       },
     );
+    setResetDone(false);
     setAcademic(false);
     setSubmitted(false);
     setError("");
@@ -237,21 +252,36 @@ export function SignIn({
       setError("Enter your full name.");
       return;
     }
-    if (registering && password !== confirm) {
+    if (verifying && password !== confirm) {
       setError("The passwords don’t match. Check both fields.");
       return;
     }
-    if (registering && new TextEncoder().encode(password).length > 72) {
+    if (verifying && new TextEncoder().encode(password).length > 72) {
       setError("Choose a shorter password. Use no more than 72 bytes.");
       return;
     }
     setBusy(true);
     try {
-      if (registering && !sentTo) {
+      if (verifying && !sentTo) {
         if (available) await send();
         return;
       }
-      if (uploading) {
+      if (recovering) {
+        const proof = byEmail ? code : await challenge.current!.confirm(code);
+        await api.post(
+          "/api/auth/recovery/reset",
+          { ...identity(target, proof), password },
+          false,
+        );
+        challenge.current?.dispose();
+        challenge.current = null;
+        setCode("");
+        setSentTo("");
+        setPassword("");
+        setConfirm("");
+        setReveal(false);
+        setResetDone(true);
+      } else if (uploading) {
         const form = new FormData(e.currentTarget);
         const files = await documents(form);
         await api.post(
@@ -334,7 +364,7 @@ export function SignIn({
       else await login(target, password, role);
     } catch (err) {
       setError(
-        registering && !byEmail
+        verifying && !byEmail
           ? verificationError(err)
           : err instanceof ApiError
             ? err.message
@@ -375,24 +405,28 @@ export function SignIn({
         )}
         <div className="vd-box">
           <h1>
-            {uploading
-              ? "Add a missing certificate"
-              : applying
-                ? "Join as a physiotherapist"
-                : registering
-                  ? "Create your account"
-                  : "Welcome back"}
+            {recovering
+              ? "Reset password"
+              : uploading
+                ? "Add a missing certificate"
+                : applying
+                  ? "Join as a physiotherapist"
+                  : registering
+                    ? "Create your account"
+                    : "Welcome back"}
           </h1>
           <p>
-            {uploading
-              ? "Use the mobile number or email and password from your pending application. This does not sign you in."
-              : applying
-                ? "Submit your details for review. Sign-in requires professional approval."
-                : registering
-                  ? "Register as a patient to book your first visit."
-                  : "Choose your role to continue."}
+            {recovering
+              ? "Use the verified mobile number or email on your account. Resetting signs you out on all devices."
+              : uploading
+                ? "Use the mobile number or email and password from your pending application. This does not sign you in."
+                : applying
+                  ? "Submit your details for review. Sign-in requires professional approval."
+                  : registering
+                    ? "Register as a patient to book your first visit."
+                    : "Choose your role to continue."}
           </p>
-          {!registering && !uploading && (
+          {!verifying && !uploading && (
             <div className="vd-roles" role="group" aria-label="Account role">
               <button
                 type="button"
@@ -414,7 +448,7 @@ export function SignIn({
               </button>
             </div>
           )}
-          {!demo && !registering && !uploading && (
+          {!demo && !verifying && !uploading && (
             <p className="vd-tab-note">
               Each tab has its own login. To use both dashboards, sign in
               separately in each tab.
@@ -431,7 +465,11 @@ export function SignIn({
               {error}
             </p>
           )}
-          {(applying || uploading) && submitted ? (
+          {recovering && resetDone ? (
+            <p className="vd-demo" role="status">
+              Password updated. Sign in with your new password.
+            </p>
+          ) : (applying || uploading) && submitted ? (
             <p className="vd-demo" role="status">
               <strong>
                 {uploading
@@ -553,7 +591,7 @@ export function SignIn({
                       onChange={(e) => setContact(e.target.value)}
                     />
                   </span>
-                  {registering && !byEmail && options?.firebase && (
+                  {verifying && !byEmail && options?.firebase && (
                     <>
                       <p className="vd-field-help">
                         {options.firebase.mode === "emulator"
@@ -564,16 +602,18 @@ export function SignIn({
                       <div ref={captcha} />
                     </>
                   )}
-                  {registering && options && !available && (
+                  {verifying && options && !available && (
                     <p role="status" className="vd-field-help">
                       {options.phoneVerification || options.emailVerification
                         ? (byEmail ? "Email" : "SMS") +
                           " verification is unavailable. Choose the other option."
-                        : "New signups are paused until verification is connected. Existing users can sign in."}
+                        : recovering
+                          ? "Recovery is unavailable here. Contact Vedapi for help."
+                          : "New signups are paused until verification is connected. Existing users can sign in."}
                     </p>
                   )}
                 </div>
-                {registering && sentTo && (
+                {verifying && sentTo && (
                   <div className="vd-code">
                     <label htmlFor={channel + "Code"}>
                       {byEmail ? "Email" : "Test"} verification code
@@ -611,39 +651,41 @@ export function SignIn({
                     </button>
                   </div>
                 )}
-                <label htmlFor="password">
-                  Password
-                  <span className="vd-input">
-                    <LockKeyhole />
-                    <input
-                      id="password"
-                      name="password"
-                      required
-                      type={reveal ? "text" : "password"}
-                      autoComplete={
-                        registering ? "new-password" : "current-password"
-                      }
-                      minLength={registering ? 8 : 1}
-                      maxLength={100}
-                      value={demo ? "preview-only" : password}
-                      placeholder={
-                        registering
-                          ? "At least 8 characters"
-                          : "Enter your password"
-                      }
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="vd-eye"
-                      aria-label={reveal ? "Hide password" : "Show password"}
-                      onClick={() => setReveal(!reveal)}
-                    >
-                      {reveal ? <EyeOff /> : <Eye />}
-                    </button>
-                  </span>
-                </label>
-                {registering && (
+                {(!recovering || sentTo) && (
+                  <label htmlFor="password">
+                    {recovering ? "New password" : "Password"}
+                    <span className="vd-input">
+                      <LockKeyhole />
+                      <input
+                        id="password"
+                        name="password"
+                        required
+                        type={reveal ? "text" : "password"}
+                        autoComplete={
+                          verifying ? "new-password" : "current-password"
+                        }
+                        minLength={verifying ? 8 : 1}
+                        maxLength={100}
+                        value={demo ? "preview-only" : password}
+                        placeholder={
+                          verifying
+                            ? "At least 8 characters"
+                            : "Enter your password"
+                        }
+                        onChange={(e) => setPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="vd-eye"
+                        aria-label={reveal ? "Hide password" : "Show password"}
+                        onClick={() => setReveal(!reveal)}
+                      >
+                        {reveal ? <EyeOff /> : <Eye />}
+                      </button>
+                    </span>
+                  </label>
+                )}
+                {verifying && (!recovering || sentTo) && (
                   <label htmlFor="confirm">
                     Confirm password
                     <span className="vd-input">
@@ -693,7 +735,7 @@ export function SignIn({
                 <button
                   type="submit"
                   className="primary"
-                  disabled={busy || (registering && !available)}
+                  disabled={busy || (verifying && !available)}
                 >
                   {action}
                   <ArrowRight />
@@ -701,13 +743,31 @@ export function SignIn({
               )}
             </form>
           )}
+          {!demo && !verifying && !uploading && (
+            <p className="vd-switch">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPassword("");
+                  setReveal(false);
+                  setError("");
+                  setParams({ role: role.toLowerCase(), mode: "recover" });
+                }}
+              >
+                Forgot password?
+              </button>
+            </p>
+          )}
           {!demo && (
             <p className="vd-switch">
-              {registering || uploading
-                ? "Already have an account?"
-                : "New to Vedapi?"}{" "}
+              {recovering
+                ? ""
+                : registering || uploading
+                  ? "Already have an account?"
+                  : "New to Vedapi?"}{" "}
               <button type="button" onClick={toggle} disabled={busy}>
-                {registering || uploading
+                {verifying || uploading
                   ? "Sign in"
                   : patient
                     ? "Create a patient account"
@@ -715,13 +775,17 @@ export function SignIn({
               </button>
             </p>
           )}
-          {!demo && !patient && !uploading && (!submitted || academic) && (
-            <p className="vd-switch">
-              <Link to="/login?role=physiotherapist&mode=documents">
-                Already applied? Add a missing certificate
-              </Link>
-            </p>
-          )}
+          {!demo &&
+            !patient &&
+            !uploading &&
+            !recovering &&
+            (!submitted || academic) && (
+              <p className="vd-switch">
+                <Link to="/login?role=physiotherapist&mode=documents">
+                  Already applied? Add a missing certificate
+                </Link>
+              </p>
+            )}
           {demo && (
             <p className="vd-switch">
               {patient

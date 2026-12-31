@@ -326,13 +326,14 @@ export async function login(
 }
 
 async function generateTokens(
-  user: Pick<User, "id" | "role" | "clinicId">,
+  user: Pick<User, "id" | "role" | "clinicId" | "authVersion">,
   userAgent?: string,
   ipAddress?: string,
   db: Prisma.TransactionClient = prisma,
 ): Promise<AuthTokens> {
   const accessTokenPayload: AccessTokenPayload = {
     sub: user.id,
+    authVersion: user.authVersion,
     email: null,
     role: user.role,
     clinicId: user.clinicId,
@@ -342,6 +343,7 @@ async function generateTokens(
 
   const refreshTokenPayload = {
     sub: user.id,
+    authVersion: user.authVersion,
     tokenId: randomUUID(),
   };
 

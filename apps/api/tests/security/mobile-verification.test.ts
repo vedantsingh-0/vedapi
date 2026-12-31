@@ -16,7 +16,7 @@ const post = (url: string, payload: object) =>
   request(app)
     .post("/api/auth/" + url)
     .send(payload);
-const projectId = "vedapi-signup-testing";
+const projectId = "vedapi-63962";
 const firebaseIdToken = "test-id-token";
 const appName = "vedapi-verify-" + projectId;
 const auth = getAuth(
@@ -154,6 +154,9 @@ it("rejects unsigned tokens using the real Admin SDK in hosted mode", async () =
   expect(await prisma.user.count({ where: { phone } })).toBe(0);
 });
 it("fails closed when disabled, incomplete, or not staging", async () => {
+  vi.stubEnv("FIREBASE_PROJECT_ID", "different-project");
+  expect(() => signupOptions()).toThrow();
+  configure();
   vi.stubEnv("FIREBASE_WEB_API_KEY", "");
   expect(() => signupOptions()).toThrow();
   vi.stubEnv("VEDAPI_FIREBASE_MODE", "");
@@ -203,9 +206,20 @@ it("prevents replay across concurrent attempts and does not approve clinicians",
     results.find((r) => r.status === 201)?.body.accessToken,
   ).toBeUndefined();
   await post("login", { phone, password }).expect(403);
+  const newPassword = randomUUID();
+  vi.mocked(auth.verifyIdToken).mockResolvedValue({
+    ...claims(),
+    auth_time: claims().auth_time - 2,
+  });
+  await post("recovery/reset", {
+    phone,
+    firebaseIdToken,
+    password: newPassword,
+  }).expect(200);
+  await post("login", { phone, password: newPassword }).expect(403);
   await post("pending-documents", {
     phone,
-    password,
+    password: newPassword,
     licenseNumber: "TEST-" + randomUUID(),
     documents: {
       registration: {
@@ -221,4 +235,69 @@ it("prevents replay across concurrent attempts and does not approve clinicians",
       })
     ).verificationStatus,
   ).toBe("PENDING");
+});
+
+it("requires a fresh phone proof, rotates the password and invalidates every session", async () => {
+  const original = claims();
+  vi.mocked(auth.verifyIdToken).mockResolvedValue(original);
+  const initial = await post("register", { ...body, firebaseIdToken }).expect(
+    201,
+  );
+  const second = await post("login", { phone, password }).expect(200);
+  const next = randomUUID();
+  const reset = { phone: phone.slice(-10), firebaseIdToken, password: next };
+  await post("recovery/reset", reset).expect(400);
+  await post("recovery/reset", { ...reset, email }).expect(400);
+  await post("recovery/reset", { ...reset, role: "PLATFORM_ADMIN" }).expect(
+    400,
+  );
+  await post("recovery/reset", { ...reset, password: "short" }).expect(400);
+  const fresh = { ...original, auth_time: original.auth_time - 1 };
+  vi.mocked(auth.verifyIdToken).mockResolvedValue(fresh);
+  await post("recovery/reset", { ...reset, phone: "+919000000009" }).expect(
+    400,
+  );
+  const results = await Promise.all([
+    post("recovery/reset", reset),
+    post("recovery/reset", reset),
+  ]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+  expect(results.find((r) => r.status === 200)?.body).toEqual({
+    message: "Password updated. Sign in again.",
+  });
+  for (const session of [initial.body, second.body]) {
+    await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", "Bearer " + session.accessToken)
+      .expect(403);
+    await post("refresh", { refreshToken: session.refreshToken }).expect(401);
+  }
+  await post("login", { phone, password }).expect(401);
+  const signed = await post("login", { phone, password: next }).expect(200);
+  await request(app)
+    .get("/api/auth/me")
+    .set("Authorization", "Bearer " + signed.body.accessToken)
+    .expect(200);
+  await post("refresh", { refreshToken: signed.body.refreshToken }).expect(200);
+});
+
+it("does not recover accounts with an unverified phone or a suspended status", async () => {
+  await post("register", { ...body, firebaseIdToken }).expect(201);
+  vi.mocked(auth.verifyIdToken).mockResolvedValue({
+    ...claims(),
+    auth_time: claims().auth_time - 1,
+  });
+  const reset = { phone, firebaseIdToken, password: randomUUID() };
+  await prisma.user.update({
+    where: { phone },
+    data: { email, phoneVerified: null },
+  });
+  await post("recovery/reset", reset).expect(400);
+  await post("login", { phone, password }).expect(401);
+  await post("login", { email, password }).expect(200);
+  await prisma.user.update({
+    where: { phone },
+    data: { phoneVerified: new Date(), accountStatus: "SUSPENDED" },
+  });
+  await post("recovery/reset", reset).expect(400);
 });

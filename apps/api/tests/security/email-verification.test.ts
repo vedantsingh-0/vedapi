@@ -4,10 +4,9 @@ import request from "supertest";
 import app from "../../src/index.js";
 import { prisma } from "../../src/db.js";
 
-const prefix = randomUUID();
 const password = randomUUID();
 let mail = "";
-const email = prefix + "@example.test";
+let email = "";
 const body = { name: "Test account", email, password, role: "PATIENT" };
 const post = (url: string, payload: object) =>
   request(app)
@@ -22,6 +21,8 @@ const send = async () => {
   return code;
 };
 beforeEach(() => {
+  email = randomUUID() + "@example.test";
+  body.email = email;
   vi.stubEnv("VEDAPI_EMAIL_FROM", "test@example.test");
   vi.stubEnv("RESEND_API_KEY", "test-only");
   vi.stubEnv("VEDAPI_EMAIL_OTP_SECRET", randomUUID());
@@ -96,7 +97,7 @@ it("does not approve a practitioner when their email is verified", async () => {
     professional: {
       qualification: "BPT",
       institution: "Test university",
-      rollNumber: prefix,
+      rollNumber: randomUUID(),
       graduationYear: 2024,
       documents: {},
     },
@@ -112,4 +113,66 @@ it("does not activate a code following failed delivery", async () => {
     (await prisma.emailChallenge.findFirstOrThrow()).expiresAt.getTime(),
   ).toBeLessThanOrEqual(Date.now());
   await post("register", { ...body, emailCode: "000001" }).expect(400);
+});
+
+it("separates email signup and recovery, and accepts a reset code only once", async () => {
+  const emailCode = await send();
+  const next = randomUUID();
+  await post("recovery/reset", { email, emailCode, password: next }).expect(
+    400,
+  );
+  await post("register", { ...body, emailCode }).expect(201);
+  await post("recovery/email-code", { email }).expect(400);
+  await prisma.emailChallenge.updateMany({
+    data: { issuedAt: new Date(Date.now() - 61000) },
+  });
+  await post("recovery/email-code", { email: email.toUpperCase() }).expect(202);
+  expect(mail).toContain("password reset");
+  const resetCode = mail.match(/\b\d{6}\b/)![0];
+  await post("register", { ...body, emailCode: resetCode }).expect(400);
+  const reset = {
+    email: email.toUpperCase(),
+    emailCode: resetCode,
+    password: next,
+  };
+  await post("recovery/reset", reset).expect(200);
+  await post("recovery/reset", reset).expect(400);
+  await post("login", { email, password }).expect(401);
+  await post("login", { email, password: next }).expect(200);
+});
+
+it("does not disclose an unknown account or allow staff and legacy contacts to reset", async () => {
+  const response = await post("recovery/email-code", { email }).expect(202);
+  const emailCode = mail.match(/\b\d{6}\b/)![0];
+  const reset = { email, emailCode, password: randomUUID() };
+  const missing = await post("recovery/reset", reset).expect(400);
+  const { hashPassword } =
+    await import("../../src/modules/auth/utils/password.js");
+  await prisma.user.create({
+    data: {
+      email,
+      name: body.name,
+      role: "PATIENT",
+      accountStatus: "ACTIVE",
+      passwordHash: await hashPassword(password),
+    },
+  });
+  await post("login", { email, password }).expect(200);
+  expect((await post("recovery/reset", reset).expect(400)).body).toEqual(
+    missing.body,
+  );
+  await prisma.user.update({
+    where: { email },
+    data: { role: "PLATFORM_ADMIN", emailVerified: new Date() },
+  });
+  expect((await post("recovery/reset", reset).expect(400)).body).toEqual(
+    missing.body,
+  );
+  await prisma.emailChallenge.updateMany({
+    data: { issuedAt: new Date(Date.now() - 61000) },
+  });
+  expect(
+    (await post("recovery/email-code", { email }).expect(202)).body,
+  ).toEqual(response.body);
+  await post("staff/login", { email, password }).expect(200);
 });

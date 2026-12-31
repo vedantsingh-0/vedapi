@@ -38,7 +38,12 @@ export function requireDelivery() {
     );
 }
 
-export async function deliver(target: string, code: string) {
+export async function deliver(
+  target: string,
+  code: string,
+  purpose: "signup" | "recovery",
+) {
+  const action = purpose === "signup" ? "signup" : "password reset";
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     redirect: "error",
@@ -51,9 +56,11 @@ export async function deliver(target: string, code: string) {
     body: JSON.stringify({
       from: process.env.VEDAPI_EMAIL_FROM,
       to: [target],
-      subject: "Your Vedapi signup code",
+      subject: "Your Vedapi " + action + " code",
       text:
-        "Your Vedapi signup code is " +
+        "Your Vedapi " +
+        action +
+        " code is " +
         code +
         ". It expires in 10 minutes. Do not share it. If you did not request this, ignore this email.",
     }),

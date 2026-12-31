@@ -2,21 +2,34 @@ import { documentsSchema } from "../../physiotherapist/documents.js";
 import { contactFields, hasContact, passwordInput } from "./contact.js";
 import { z } from "zod";
 
+const newPassword = passwordInput.refine((value) => value.length >= 8);
+const proofFields = {
+  ...contactFields,
+  emailCode: z
+    .string()
+    .regex(/^\d{6}$/)
+    .optional(),
+  firebaseIdToken: z.string().min(1).max(8192).optional(),
+};
+export const resetSchema = z.object({
+  body: z
+    .object({ ...proofFields, password: newPassword })
+    .strict()
+    .refine(hasContact)
+    .refine((body) =>
+      body.phone
+        ? !!body.firebaseIdToken && !body.emailCode
+        : !!body.emailCode && !body.firebaseIdToken,
+    ),
+});
+export type ResetInput = z.infer<typeof resetSchema.shape.body>;
+
 export const registerSchema = z.object({
   body: z
     .object({
       name: z.string().trim().min(2).max(100),
-      ...contactFields,
-      emailCode: z
-        .string()
-        .regex(/^\d{6}$/)
-        .optional(),
-      firebaseIdToken: z.string().min(1).max(8192).optional(),
-      password: z
-        .string()
-        .min(8)
-        .max(100)
-        .refine((value) => Buffer.byteLength(value) <= 72),
+      ...proofFields,
+      password: newPassword,
       role: z.enum(["PATIENT", "PHYSIOTHERAPIST"]).default("PATIENT"),
       referralCode: z
         .string()

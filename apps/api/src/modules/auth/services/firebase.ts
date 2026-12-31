@@ -6,6 +6,7 @@ import { ApiError } from "../../../common/errors/api-error.js";
 
 const localHost = "127.0.0.1:9099";
 const localProject = "demo-vedapi";
+const stagingProject = "vedapi-63962";
 const invalid = () =>
   ApiError.badRequest(
     "INVALID_PHONE_PROOF",
@@ -50,9 +51,7 @@ export function firebaseConfig() {
   if (
     mode !== "test" ||
     !staging ||
-    !projectId ||
-    !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId) ||
-    projectId.startsWith("demo-") ||
+    projectId !== stagingProject ||
     !apiKey?.trim() ||
     !appId?.trim() ||
     !/^\+91[6-9]\d{9}(,\+91[6-9]\d{9}){0,9}$/.test(
@@ -126,7 +125,7 @@ export async function consumePhone(
 ) {
   const now = new Date();
   if (proof.expiresAt <= now) throw invalid();
-  // The same transaction creates the account; a failed creation rolls this back.
+  // The same transaction creates the account or resets its password. A failure rolls this back.
   await tx.phoneProof.deleteMany({ where: { expiresAt: { lt: now } } });
   const used = await tx.phoneProof.createMany({
     data: proof,

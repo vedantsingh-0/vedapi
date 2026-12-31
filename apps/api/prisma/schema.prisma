@@ -104,6 +104,7 @@ model User {
   email         String?       @unique
   phone         String?       @unique
   passwordHash  String
+  authVersion   Int @default(0)
   callDeskOnly  Boolean       @default(false)
   role          Role
   accountStatus AccountStatus @default(PENDING_VERIFICATION)

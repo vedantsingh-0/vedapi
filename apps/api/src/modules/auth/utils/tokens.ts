@@ -12,6 +12,7 @@ const REFRESH_TOKEN_HMAC_KEY = process.env.JWT_REFRESH_SECRET!;
 
 export interface AccessTokenPayload {
   sub: string;
+  authVersion?: number;
   email: string | null;
   role: string;
   clinicId: string | null;
@@ -19,6 +20,7 @@ export interface AccessTokenPayload {
 
 export interface RefreshTokenPayload {
   sub: string;
+  authVersion?: number;
   tokenId: string;
 }
 
@@ -94,6 +96,7 @@ export async function validateRefreshToken(
   });
 
   if (!storedToken || storedToken.userId !== payload.sub) return null;
+  if ((payload.authVersion ?? 0) !== storedToken.user.authVersion) return null;
   if (storedToken.revokedAt) return null;
   if (storedToken.expiresAt < new Date()) return null;
 

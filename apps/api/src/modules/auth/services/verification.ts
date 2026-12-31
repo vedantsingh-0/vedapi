@@ -19,20 +19,21 @@ function hash(value: string) {
 function address(target: string) {
   return hash("address:" + target);
 }
-function codeDigest(target: string, code: string) {
-  return hash("signup:" + target + ":" + code);
+type Purpose = "signup" | "recovery";
+function codeDigest(target: string, code: string, purpose: Purpose) {
+  return hash(purpose + ":" + target + ":" + code);
 }
 const limited = () =>
   ApiError.badRequest(
     "SEND_LIMIT",
     "Please wait before requesting another code.",
   );
-export async function sendCode(target: string) {
+export async function sendCode(target: string, purpose: Purpose = "signup") {
   requireDelivery();
   const now = new Date();
   const addressKey = address(target);
   const code = randomInt(1000000).toString().padStart(6, "0");
-  const digest = codeDigest(target, code);
+  const digest = codeDigest(target, code, purpose);
   const data = {
     digest,
     issuedAt: now,
@@ -65,7 +66,7 @@ export async function sendCode(target: string) {
     });
   });
   try {
-    await deliver(target, code);
+    await deliver(target, code, purpose);
     const activated = await prisma.emailChallenge.updateMany({
       where: { addressKey, digest, issuedAt: now },
       data: { expiresAt: new Date(+now + 10 * minute) },
@@ -79,7 +80,11 @@ export async function sendCode(target: string) {
     );
   }
 }
-export async function checkCode(target: string, code?: string) {
+export async function checkCode(
+  target: string,
+  code?: string,
+  purpose: Purpose = "signup",
+) {
   requireDelivery();
   if (!code) throw invalid();
   const addressKey = address(target);
@@ -88,7 +93,7 @@ export async function checkCode(target: string, code?: string) {
   });
   if (!record || record.attempts >= 5 || +record.expiresAt <= Date.now())
     throw invalid();
-  const digest = codeDigest(target, code);
+  const digest = codeDigest(target, code, purpose);
   if (!timingSafeEqual(Buffer.from(digest), Buffer.from(record.digest))) {
     await prisma.emailChallenge.updateMany({
       where: { addressKey, digest: record.digest, attempts: { lt: 5 } },
