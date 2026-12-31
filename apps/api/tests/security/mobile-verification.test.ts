@@ -33,6 +33,7 @@ const claims = () =>
 function configure() {
   vi.stubEnv("VEDAPI_STAGING", "true");
   vi.stubEnv("VEDAPI_FIREBASE_MODE", "test");
+  vi.stubEnv("VEDAPI_ALLOW_REAL_SMS", "");
   vi.stubEnv("FIREBASE_PROJECT_ID", projectId);
   vi.stubEnv("FIREBASE_WEB_API_KEY", "test-only");
   vi.stubEnv("FIREBASE_APP_ID", "test-app");
@@ -442,4 +443,28 @@ it("rejects a stale, unrelated or disabled verification before looking up an acc
   }
   vi.stubEnv("VEDAPI_FIREBASE_MODE", "");
   await post("phone-login", input).expect(503);
+});
+
+it("requires an explicit real SMS opt-in, a distinct project and no test numbers", async () => {
+  vi.stubEnv("VEDAPI_FIREBASE_MODE", "pilot");
+  vi.stubEnv("FIREBASE_APP_ID", "1:123456:web:abcdef123456");
+  vi.stubEnv("VEDAPI_FIREBASE_TEST_PHONES", "");
+  vi.stubEnv("VEDAPI_ALLOW_REAL_SMS", "true");
+  expect(() => signupOptions()).toThrow();
+  vi.stubEnv("FIREBASE_PROJECT_ID", "demo-vedapi-pilot");
+  vi.stubEnv("VEDAPI_ALLOW_REAL_SMS", "");
+  expect(() => signupOptions()).toThrow();
+  vi.stubEnv("VEDAPI_ALLOW_REAL_SMS", "true");
+  vi.stubEnv("VEDAPI_FIREBASE_TEST_PHONES", phone);
+  expect(() => signupOptions()).toThrow();
+  vi.stubEnv("VEDAPI_FIREBASE_TEST_PHONES", "");
+  expect(signupOptions().firebase?.mode).toBe("pilot");
+  await post("phone-check", { phone }).expect(200);
+  await post("phone-check", { phone: "+44123456789" }).expect(400);
+  await post("phone-login", otpLogin()).expect(400);
+  vi.stubEnv("VEDAPI_STAGING", "false");
+  expect(() => signupOptions()).toThrow();
+  vi.stubEnv("VEDAPI_STAGING", "true");
+  vi.stubEnv("FIREBASE_AUTH_EMULATOR_HOST", "127.0.0.1:9099");
+  expect(() => signupOptions()).toThrow();
 });

@@ -10,7 +10,7 @@ import {
 import { api } from "@/api/client";
 
 export type PhoneConfig = {
-  mode: "emulator" | "test";
+  mode: "emulator" | "test" | "pilot";
   apiKey: string;
   projectId: string;
   appId?: string;
@@ -23,7 +23,7 @@ export async function startPhone(
   container: HTMLElement,
 ) {
   const phone = "+91" + contact.replace(/[ -]/g, "").slice(-10);
-  await api.post("/api/auth/phone-test", { phone }, false);
+  await api.post("/api/auth/phone-check", { phone }, false);
   const { mode, ...options } = config;
   const app = initializeApp(options, "vedapi-signup-" + crypto.randomUUID());
   const auth = initializeAuth(app, { persistence: inMemoryPersistence });

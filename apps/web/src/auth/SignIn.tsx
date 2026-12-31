@@ -29,8 +29,8 @@ type SignupOptions = {
 type PhoneChallenge = Awaited<ReturnType<typeof startPhone>>;
 type Props = {
   loginWithOtp: (
-    phone: string,
-    firebaseIdToken: string,
+    contact: string,
+    proof: string,
     expectedRole: PortalRole,
   ) => Promise<void>;
   login: (
@@ -87,13 +87,18 @@ export function SignIn({
   const [options, setOptions] = useState<SignupOptions | null>(null);
   const [preferPassword, setPreferPassword] = useState(false);
   const signingIn = !demo && !verifying && !uploading;
-  const canUseOtp =
-    signingIn && !byEmail && !!options?.phoneVerification && !!options.firebase;
-  const otpLogin = canUseOtp && !preferPassword;
-  const needsCode = verifying || otpLogin;
   const available = byEmail
     ? options?.emailVerification
-    : options?.phoneVerification;
+    : options?.phoneVerification && !!options.firebase;
+  const canUseOtp = signingIn && !!available;
+  const otpLogin = canUseOtp && !preferPassword;
+  const needsCode = verifying || otpLogin;
+  const realSms = options?.firebase?.mode === "pilot";
+  const sendLabel = byEmail
+    ? "Send email code"
+    : realSms
+      ? "Send SMS code"
+      : "Get test code";
   const channel = byEmail ? "email" : "phone";
   const target = byEmail ? contact.trim().toLowerCase() : contact.trim();
   useEffect(() => {
@@ -156,7 +161,11 @@ export function SignIn({
     const current = generation.current.value;
     if (byEmail)
       await api.post(
-        recovering ? "/api/auth/recovery/email-code" : "/api/auth/email-code",
+        otpLogin
+          ? "/api/auth/login/email-code"
+          : recovering
+            ? "/api/auth/recovery/email-code"
+            : "/api/auth/email-code",
         { email: target },
         false,
       );
@@ -224,7 +233,7 @@ export function SignIn({
     : otpLogin
       ? sentTo
         ? "Verify OTP and sign in"
-        : "Get test code"
+        : sendLabel
       : verifying
         ? sentTo
           ? (byEmail ? "Verify email and " : "Verify mobile and ") +
@@ -233,9 +242,7 @@ export function SignIn({
               : applying
                 ? "submit application"
                 : "create account")
-          : byEmail
-            ? "Send email code"
-            : "Get test code"
+          : sendLabel
         : uploading
           ? "Submit for verification"
           : "Sign in";
@@ -295,7 +302,7 @@ export function SignIn({
         return;
       }
       if (otpLogin) {
-        const proof = await challenge.current!.confirm(code);
+        const proof = byEmail ? code : await challenge.current!.confirm(code);
         await loginWithOtp(target, proof, role);
       } else if (recovering) {
         const proof = byEmail ? code : await challenge.current!.confirm(code);
@@ -655,12 +662,18 @@ export function SignIn({
                   {needsCode && !byEmail && options?.firebase && (
                     <>
                       <p className="vd-field-help">
-                        {options.firebase.mode === "emulator"
-                          ? "Local test only. Enter a sample Indian number. Get the code from the Firebase terminal."
-                          : otpLogin
-                            ? "Use a verified Firebase test number on your account and its preset code."
-                            : "Testing only. Use a Firebase test number and the code provided by your administrator."}{" "}
-                        No SMS will be sent.
+                        {realSms ? (
+                          "By requesting a code, you agree that Google may process and store your mobile number for verification and fraud prevention. SMS rates may apply."
+                        ) : (
+                          <>
+                            {options.firebase.mode === "emulator"
+                              ? "Local test only. Enter a sample Indian number. Get the code from the Firebase terminal."
+                              : otpLogin
+                                ? "Use a verified Firebase test number on your account and its preset code."
+                                : "Testing only. Use a Firebase test number and the code provided by your administrator."}{" "}
+                            No SMS will be sent.
+                          </>
+                        )}
                       </p>
                       <div ref={captcha} />
                     </>
@@ -681,7 +694,8 @@ export function SignIn({
                     <label htmlFor={channel + "Code"}>
                       {otpLogin
                         ? "One-time code (OTP)"
-                        : (byEmail ? "Email" : "Test") + " verification code"}
+                        : (byEmail ? "Email" : realSms ? "SMS" : "Test") +
+                          " verification code"}
                       <span className="vd-input">
                         <input
                           id={channel + "Code"}
@@ -704,7 +718,9 @@ export function SignIn({
                         ? "Check your email at " +
                           sentTo +
                           " for the code. It expires in 10 minutes."
-                        : "Enter the test code for " + sentTo + "."}
+                        : realSms
+                          ? "Enter the code sent by SMS to " + sentTo + "."
+                          : "Enter the test code for " + sentTo + "."}
                     </p>
                     <button
                       type="button"
@@ -739,7 +755,7 @@ export function SignIn({
                             : "Enter your password"
                         }
                         onChange={(e) => {
-                          if (signingIn && !byEmail) setPreferPassword(true);
+                          if (signingIn) setPreferPassword(true);
                           setPassword(e.target.value);
                         }}
                       />

@@ -45,7 +45,7 @@ afterEach(async () => {
   await prisma.patient.deleteMany({ where: { email } });
   await prisma.user.deleteMany({ where: { email } });
 });
-it("requires a one-use code at signup but never on later sign-ins", async () => {
+it("requires a one-use code at signup and still supports password sign-in", async () => {
   const settings = await request(app)
     .get("/api/auth/signup-options")
     .expect(200);
@@ -175,4 +175,177 @@ it("does not disclose an unknown account or allow staff and legacy contacts to r
     (await post("recovery/email-code", { email }).expect(202)).body,
   ).toEqual(response.body);
   await post("staff/login", { email, password }).expect(200);
+});
+
+async function sendLoginCode() {
+  const response = await post("login/email-code", {
+    email: email.toUpperCase(),
+  }).expect(202);
+  expect(mail).toContain("sign-in");
+  const emailCode = mail.match(/\b\d{6}\b/)![0];
+  expect(response.text).not.toContain(emailCode);
+  return { email, emailCode, expectedRole: "PATIENT" };
+}
+
+async function advanceCooldown() {
+  await prisma.emailChallenge.updateMany({
+    data: { issuedAt: new Date(Date.now() - 61000) },
+  });
+}
+
+it("accepts a fresh sign-in code only once, even with concurrent requests", async () => {
+  const emailCode = await send();
+  const account = await post("register", { ...body, emailCode }).expect(201);
+  await post("email-login", {
+    email,
+    emailCode,
+    expectedRole: "PATIENT",
+  }).expect(400);
+  await post("login/email-code", { email }).expect(400);
+  await advanceCooldown();
+  const login = await sendLoginCode();
+  await post("recovery/reset", {
+    email,
+    emailCode: login.emailCode,
+    password: randomUUID(),
+  }).expect(400);
+  await post("register", { ...body, emailCode: login.emailCode }).expect(400);
+  await post("email-login", {
+    ...login,
+    expectedRole: "PHYSIOTHERAPIST",
+  }).expect(403);
+  const results = await Promise.all([
+    post("email-login", login),
+    post("email-login", { ...login, email: email.toUpperCase() }),
+  ]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+  const session = results.find((r) => r.status === 200)!;
+  expect(session.headers["cache-control"]).toEqual("no-store");
+  expect(session.body.user.id).toEqual(account.body.user.id);
+  await request(app)
+    .get("/api/auth/me")
+    .set("Authorization", "Bearer " + session.body.accessToken)
+    .expect(200);
+  await post("email-login", login).expect(400);
+  await post("login", { email, password }).expect(200);
+  await advanceCooldown();
+  await post("recovery/email-code", { email }).expect(202);
+  const reset = mail.match(/\b\d{6}\b/)![0];
+  await post("email-login", { ...login, emailCode: reset }).expect(400);
+  await post("recovery/reset", {
+    email,
+    emailCode: reset,
+    password: randomUUID(),
+  }).expect(200);
+  await post("refresh", { refreshToken: session.body.refreshToken }).expect(
+    401,
+  );
+  await request(app)
+    .get("/api/auth/me")
+    .set("Authorization", "Bearer " + session.body.accessToken)
+    .expect(403);
+});
+
+it("does not leak registered addresses, create accounts or grant staff or legacy email access", async () => {
+  const login = await sendLoginCode();
+  await post("email-login", {
+    ...login,
+    expectedRole: "PLATFORM_ADMIN",
+  }).expect(400);
+  await post("email-login", { ...login, password }).expect(400);
+  await post("email-login", { ...login, phone: "+919000000001" }).expect(400);
+  const missing = await post("email-login", login).expect(401);
+  expect(await prisma.user.count({ where: { email } })).toEqual(0);
+  const { hashPassword } =
+    await import("../../src/modules/auth/utils/password.js");
+  await prisma.user.create({
+    data: {
+      name: body.name,
+      email,
+      role: "PATIENT",
+      accountStatus: "ACTIVE",
+      passwordHash: await hashPassword(password),
+    },
+  });
+  expect((await post("email-login", login).expect(401)).body).toEqual(
+    missing.body,
+  );
+  await post("login", { email, password }).expect(200);
+  await prisma.user.update({
+    where: { email },
+    data: { role: "RECEPTIONIST", emailVerified: new Date() },
+  });
+  expect((await post("email-login", login).expect(401)).body).toEqual(
+    missing.body,
+  );
+  await post("staff/login", { email, password }).expect(200);
+  await advanceCooldown();
+  await sendLoginCode();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("blocks failed delivery, bad guesses and expired codes for email sign-in", async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await post("login/email-code", { email }).expect(503);
+  await post("email-login", {
+    email,
+    emailCode: "111111",
+    expectedRole: "PATIENT",
+  }).expect(400);
+  await advanceCooldown();
+  const login = await sendLoginCode();
+  const wrong = login.emailCode === "111111" ? "222222" : "111111";
+  for (let n = 0; n < 5; n++)
+    await post("email-login", { ...login, emailCode: wrong }).expect(400);
+  await post("email-login", login).expect(400);
+  await prisma.emailChallenge.updateMany({
+    data: { attempts: 0, expiresAt: new Date(0) },
+  });
+  await post("email-login", login).expect(400);
+  vi.stubEnv("RESEND_API_KEY", "");
+  vi.stubEnv("VEDAPI_EMAIL_FROM", "");
+  vi.stubEnv("VEDAPI_EMAIL_OTP_SECRET", "");
+  await post("login/email-code", { email }).expect(503);
+  await post("email-login", login).expect(503);
+});
+
+it("requires approval for a physiotherapist even with a verified email and correct OTP", async () => {
+  const emailCode = await send();
+  const applicant = await post("register", {
+    ...body,
+    emailCode,
+    role: "PHYSIOTHERAPIST",
+    professional: {
+      qualification: "BPT",
+      institution: "Test university",
+      rollNumber: randomUUID(),
+      graduationYear: 2024,
+      documents: {},
+    },
+  }).expect(201);
+  await advanceCooldown();
+  const login = { ...(await sendLoginCode()), expectedRole: "PHYSIOTHERAPIST" };
+  await post("email-login", login).expect(403);
+  await prisma.user.update({
+    where: { email },
+    data: {
+      accountStatus: "ACTIVE",
+      physiotherapist: {
+        update: { verificationStatus: "VERIFIED", verifiedAt: new Date() },
+      },
+    },
+  });
+  const verified = await post("email-login", login).expect(200);
+  expect(verified.body.user.id).toEqual(applicant.body.user.id);
+  expect(verified.body.user.role).toEqual("PHYSIOTHERAPIST");
+  await advanceCooldown();
+  const newLogin = {
+    ...(await sendLoginCode()),
+    expectedRole: "PHYSIOTHERAPIST",
+  };
+  await prisma.user.update({
+    where: { email },
+    data: { accountStatus: "SUSPENDED" },
+  });
+  await post("email-login", newLogin).expect(403);
 });

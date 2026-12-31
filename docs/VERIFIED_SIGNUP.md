@@ -10,7 +10,7 @@ channel can be tested. Never use the staging database for real patients.
   or email. No email is required for mobile users. The API normalizes equivalent Indian
   formats to +91 and stores no placeholder email. Email-only users can still sign in with
   their email. Do not infer a login phone from callback numbers or patient records.
-- **Phone verification is test-only.** Firebase Phone Auth verifies the code in the browser.
+- **Phone verification defaults to testing.** Firebase Phone Auth verifies the code in the browser.
   Vedapi's API checks the project, signature, phone provider, exact number, expiry and
   original sign-in time. The proof is valid for less than ten minutes, consumed in the same
   database transaction as account creation, OTP sign-in or password reset, and is not a
@@ -18,20 +18,25 @@ channel can be tested. Never use the staging database for real patients.
 - Email still uses a six-digit code for ten minutes, one use and five attempts. A new code
   invalidates the previous code. The email budget is one send per minute, five per recipient
   per hour and 120 total per hour. Only keyed digests are stored.
-- Patients and approved physiotherapists with a verified mobile login can choose
-  **Sign in with OTP**. Select the role, enter the registered fictional number, select
-  **Get test code** and enter its preset code (emulator: use the terminal code). Select
-  **Verify OTP and sign in**. No SMS is sent. Only the verified Firebase proof, number and
-  expected role go to `POST /api/auth/phone-login`. This never creates or links an account.
-  The API checks active status, approval and the verified login number before issuing the
-  usual tab session. **Use password** and **Use email instead** remain available. Staff
-  use the staff page. Applicants still need a password to upload a missing certificate.
+- Patients and approved physiotherapists with a verified login contact can choose
+  **Sign in with OTP**. Select the role and enter the registered number or choose
+  **Use email instead**. Select **Send email code** for email (including Gmail), or
+  **Get test code** for a fictional number. Only a separate real-SMS pilot shows
+  **Send SMS code**. Enter the six-digit code and select **Verify OTP and sign in**.
+  Test mode uses the preset code; the emulator displays it in the terminal. Neither sends SMS.
+- `POST /api/auth/login/email-code` sends a sign-in code without checking account existence.
+  `POST /api/auth/email-login` accepts only email, emailCode and expectedRole. The phone
+  equivalent, `POST /api/auth/phone-login`, receives the number, Firebase ID token and
+  expectedRole, not the raw SMS code. Neither method creates or links an account.
+  The API checks active status, approval and the verified login contact before issuing the
+  usual tab session. **Use password** remains available. Staff use the staff page.
+  Applicants still need a password to upload a missing certificate.
 - The login and pending-document attempt limiter is process-local (one replica), not
   a distributed security service. It resets on restart. Add upstream request and spending
   controls before public rollout. Do not create duplicate accounts to switch login methods.
 - **Forgot password?** on the patient and physiotherapist sign-in page requires a fresh
-  proof for the verified login contact. Email codes are bound to signup or recovery, not both.
-  Both actions share the cooldown and send quota. A reset changes the password and invalidates
+  proof for the verified login contact. Email codes are bound to exactly one purpose:
+  signup, sign-in or recovery. All three share the cooldown and send quota. A reset changes the password and invalidates
   all Vedapi access and refresh tokens. It does not start a session, approve an applicant,
   change a role or link contacts. Pending applicants can still submit missing documents.
   Staff and suspended accounts cannot use public recovery. Existing email accounts without a
@@ -122,7 +127,7 @@ checks pass. No real SMS, no billing upgrade, no production credentials.
    Confirm the restricted service role can
    insert and read proofs and delete only expired markers. New tables require RLS and no
    anonymous access. Do not run an older client on a database with mobile-only accounts.
-6. Deploy only the reviewed `review/otp-login` revision to private staging with
+6. Deploy only the reviewed `review/otp-both` revision to private staging with
    `/deploy/railway-staging.json`. Do not merge into main. Check that /login and
    /api/auth/signup-options return 401 without gateway access; /api/health is public.
    Verify the gateway, /api/health, /api/auth/signup-options and the browser flow on
@@ -134,6 +139,31 @@ checks pass. No real SMS, no billing upgrade, no production credentials.
    A test OTP does not establish actual SMS delivery. Before rollback, check that the prior
    version handles mobile-only users and invalidated sessions; do not revert to an earlier
    build that ignores authVersion or expects every user to have email.
+
+## Separate private real-SMS pilot (not the test environment)
+
+Do not change `vedapi-63962`, enable billing on the test project or add a real number to a
+fictional test list. The pilot is optional, requires separate authorization for charges, and
+must not reuse a staging database with fictional accounts. Never invite patients to staging.
+
+1. Use a new Firebase project with Phone Authentication, a Web app and **no fictional phone
+   numbers**. Verify project ownership, use a separate private service and database, restrict
+   authorized domains and key usage to that pilot, and review recaptcha, abuse prevention,
+   quotas and billing controls. Review SMS pricing, obtain the owner's billing approval,
+   and configure only India (IN) for real SMS. Do not treat the app's preflight as a spending
+   limit; requests to Firebase can occur directly from a browser.
+2. On the separate password-protected pilot only, provide its project ID, Web API key and
+   app ID with `VEDAPI_FIREBASE_MODE=pilot` and `VEDAPI_ALLOW_REAL_SMS=true`. Omit
+   `VEDAPI_FIREBASE_TEST_PHONES` and `FIREBASE_AUTH_EMULATOR_HOST`. The app rejects the
+   existing test project, mixed test settings and non-staging use. Confirm provider-side
+   settings separately: the app cannot detect fictional numbers configured in the console.
+3. For email, configure the verified Resend sender and three variables from step 4 above.
+   Verify the address is an eligible login contact. Do not set verification flags manually
+   or assume that an email or a callback number belongs to a user.
+4. With explicit consent, test one number and one mailbox controlled by the operator.
+   Confirm the correct dashboard, a wrong-code retry, sign-out and role isolation. Stop
+   on unexpected delivery or charges. For rollback, block SMS at the provider and disable
+   pilot mode. Keep the test project and production separate.
 
 ## Before a public release
 

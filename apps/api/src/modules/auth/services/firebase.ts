@@ -48,19 +48,38 @@ export function firebaseConfig() {
     FIREBASE_WEB_API_KEY: apiKey,
     FIREBASE_APP_ID: appId,
   } = env;
-  if (
-    mode !== "test" ||
-    !staging ||
-    projectId !== stagingProject ||
-    !apiKey?.trim() ||
-    !appId?.trim() ||
-    !/^\+91[6-9]\d{9}(,\+91[6-9]\d{9}){0,9}$/.test(
-      env.VEDAPI_FIREBASE_TEST_PHONES ?? "",
-    )
-  )
+  const realSms = env.VEDAPI_ALLOW_REAL_SMS === "true";
+  if (!staging || !projectId || !apiKey?.trim() || !appId?.trim())
     throw new Error(
-      "Use a separate Firebase test project and a staging-only phone allowlist.",
+      "Phone verification requires a complete private staging configuration.",
     );
+  if (mode === "test") {
+    if (
+      realSms ||
+      projectId !== stagingProject ||
+      !/^\+91[6-9]\d{9}(,\+91[6-9]\d{9}){0,9}$/.test(
+        env.VEDAPI_FIREBASE_TEST_PHONES ?? "",
+      )
+    )
+      throw new Error(
+        "Use a separate Firebase test project and a staging-only phone allowlist.",
+      );
+  } else if (mode === "pilot") {
+    // Never accept real users on the project where fictional accounts can mint valid tokens.
+    if (
+      !realSms ||
+      projectId === stagingProject ||
+      projectId === localProject ||
+      !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId) ||
+      !/^1:\d+:web:[a-f0-9]+$/i.test(appId) ||
+      env.VEDAPI_FIREBASE_TEST_PHONES
+    )
+      throw new Error(
+        "Real SMS requires explicit opt-in and a separate private pilot project without test numbers.",
+      );
+  } else {
+    throw new Error("Unsupported Firebase mode.");
+  }
   return {
     mode,
     projectId,
@@ -70,7 +89,7 @@ export function firebaseConfig() {
   } as const;
 }
 
-export function allowTestNumber(phone: string) {
+export function checkPhoneEligibility(phone: string) {
   const config = firebaseConfig();
   if (!config)
     throw new ApiError(
@@ -90,7 +109,7 @@ export function allowTestNumber(phone: string) {
 }
 
 export async function checkPhone(phone: string, token?: string) {
-  const config = allowTestNumber(phone);
+  const config = checkPhoneEligibility(phone);
   if (!token) throw invalid();
   const name = "vedapi-verify-" + config.projectId;
   const app =

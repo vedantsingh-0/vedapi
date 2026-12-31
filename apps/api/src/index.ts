@@ -35,13 +35,15 @@ if (
     "Both signup verification channels must be configured outside staging.",
   );
 const emulator = channels.firebase?.mode === "emulator";
+const hostedPhoneAuth =
+  channels.firebase?.mode === "test" || channels.firebase?.mode === "pilot";
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
-        ...(channels.firebase?.mode === "test"
+        ...(hostedPhoneAuth
           ? {
               scriptSrc: [
                 "'self'",
@@ -51,12 +53,12 @@ app.use(
               frameSrc: [
                 "https://www.google.com/recaptcha/",
                 "https://recaptcha.google.com/recaptcha/",
-                "https://" + channels.firebase.authDomain,
+                "https://" + channels.firebase?.authDomain,
               ],
             }
           : {}),
         connectSrc: [
-          ...(channels.firebase?.mode === "test"
+          ...(hostedPhoneAuth
             ? [
                 "https://identitytoolkit.googleapis.com",
                 "https://securetoken.googleapis.com",

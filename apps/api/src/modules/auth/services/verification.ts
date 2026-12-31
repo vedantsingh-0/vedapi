@@ -19,7 +19,7 @@ function hash(value: string) {
 function address(target: string) {
   return hash("address:" + target);
 }
-type Purpose = "signup" | "recovery";
+type Purpose = "signup" | "recovery" | "login";
 function codeDigest(target: string, code: string, purpose: Purpose) {
   return hash(purpose + ":" + target + ":" + code);
 }

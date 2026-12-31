@@ -1,5 +1,11 @@
 import { documentsSchema } from "../../physiotherapist/documents.js";
-import { contactFields, hasContact, mobile, passwordInput } from "./contact.js";
+import {
+  emailAddress,
+  contactFields,
+  hasContact,
+  mobile,
+  passwordInput,
+} from "./contact.js";
 import { z } from "zod";
 
 const newPassword = passwordInput.refine((value) => value.length >= 8);
@@ -83,12 +89,24 @@ export const registerSchema = z.object({
     ),
 });
 
+const portalRole = z.enum(["PATIENT", "PHYSIOTHERAPIST"]);
+export const emailLoginSchema = z.object({
+  body: z
+    .object({
+      email: emailAddress,
+      emailCode: z.string().regex(/^\d{6}$/),
+      expectedRole: portalRole,
+    })
+    .strict(),
+});
+export type EmailLoginInput = z.infer<typeof emailLoginSchema.shape.body>;
+
 export const phoneLoginSchema = z.object({
   body: z
     .object({
       phone: mobile,
       firebaseIdToken: z.string().min(1).max(8192),
-      expectedRole: z.enum(["PATIENT", "PHYSIOTHERAPIST"]),
+      expectedRole: portalRole,
     })
     .strict(),
 });
@@ -98,7 +116,7 @@ export const loginSchema = z.object({
     .object({
       ...contactFields,
       password: passwordInput,
-      expectedRole: z.enum(["PATIENT", "PHYSIOTHERAPIST"]).optional(),
+      expectedRole: portalRole.optional(),
     })
     .strict()
     .refine(hasContact),

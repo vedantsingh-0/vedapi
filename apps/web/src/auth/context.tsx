@@ -127,15 +127,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithOtp = useCallback(
-    async (
-      phone: string,
-      firebaseIdToken: string,
-      expectedRole: PortalRole,
-    ) => {
+    async (contact: string, proof: string, expectedRole: PortalRole) => {
       setError(null);
       const res = await api.post<LoginResponse>(
-        "/api/auth/phone-login",
-        { phone, firebaseIdToken, expectedRole },
+        contact.includes("@")
+          ? "/api/auth/email-login"
+          : "/api/auth/phone-login",
+        { ...identity(contact, proof), expectedRole },
         false,
       );
       openSession(res);

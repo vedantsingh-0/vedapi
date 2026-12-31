@@ -22,6 +22,7 @@ import type {
   RegisterInput,
   LoginInput,
   PhoneLoginInput,
+  EmailLoginInput,
 } from "../schemas/auth.js";
 
 export interface AuthTokens {
@@ -266,21 +267,36 @@ export async function login(
   return finishLogin(user, input.expectedRole, userAgent, ipAddress);
 }
 
-const unavailablePhoneLogin = () =>
+const unavailableOtpLogin = () =>
   ApiError.unauthorized(
-    "PHONE_LOGIN_UNAVAILABLE",
-    "Use the verified mobile number on your account, or sign in with your password.",
+    "OTP_LOGIN_UNAVAILABLE",
+    "Use a verified email or mobile number on your account, or sign in with your password.",
   );
 
-export async function phoneLogin(
-  input: PhoneLoginInput,
+type LoginProof =
+  | Awaited<ReturnType<typeof checkPhone>>
+  | Awaited<ReturnType<typeof checkCode>>;
+
+export async function otpLogin(
+  input: PhoneLoginInput | EmailLoginInput,
   userAgent?: string,
   ipAddress?: string,
 ) {
-  // Check possession first. Do not reveal which numbers have accounts before verification.
-  const proof = await checkPhone(input.phone, input.firebaseIdToken);
-  const user = await findAccount({ phone: input.phone });
-  if (!user || !portalMatches(user.role, false)) throw unavailablePhoneLogin();
+  // Validate possession before looking up the account. A callback number or
+  // an unverified legacy email must never become a credential automatically.
+  const proof =
+    "phone" in input
+      ? await checkPhone(input.phone, input.firebaseIdToken)
+      : await checkCode(input.email, input.emailCode, "login");
+  const user = await findAccount(
+    "phone" in input ? { phone: input.phone } : { email: input.email },
+  );
+  if (
+    !user ||
+    !portalMatches(user.role, false) ||
+    ("email" in input && !user.emailVerified)
+  )
+    throw unavailableOtpLogin();
   return finishLogin(user, input.expectedRole, userAgent, ipAddress, proof);
 }
 
@@ -289,7 +305,7 @@ async function finishLogin(
   expectedRole: LoginInput["expectedRole"],
   userAgent?: string,
   ipAddress?: string,
-  proof?: Awaited<ReturnType<typeof checkPhone>>,
+  proof?: LoginProof,
 ): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
   // A role choice only narrows access. Never use it to assign a role.
   if (expectedRole && user.role !== expectedRole) {
@@ -341,7 +357,8 @@ async function finishLogin(
     if (proof) {
       // Claim the proof and issue the session atomically. Recheck eligibility
       // so a concurrent suspension, password reset or phone change cannot win a race.
-      await consumePhone(tx, proof);
+      if ("proofKey" in proof) await consumePhone(tx, proof);
+      else await consumeCode(tx, proof);
       const current = await tx.user.updateMany({
         where: {
           id: user.id,
@@ -349,8 +366,9 @@ async function finishLogin(
           clinicId: user.clinicId,
           role: user.role,
           accountStatus: "ACTIVE",
-          phone: user.phone,
-          phoneVerified: { not: null },
+          ...("proofKey" in proof
+            ? { phone: user.phone, phoneVerified: { not: null } }
+            : { email: user.email, emailVerified: { not: null } }),
           ...(user.role === "PATIENT"
             ? { patient: { isActive: true } }
             : {
@@ -362,7 +380,7 @@ async function finishLogin(
         },
         data: { lastLoginAt: new Date() },
       });
-      if (!current.count) throw unavailablePhoneLogin();
+      if (!current.count) throw unavailableOtpLogin();
     } else {
       await tx.user.update({
         where: { id: user.id },

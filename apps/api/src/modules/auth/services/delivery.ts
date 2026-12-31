@@ -41,9 +41,14 @@ export function requireDelivery() {
 export async function deliver(
   target: string,
   code: string,
-  purpose: "signup" | "recovery",
+  purpose: "signup" | "recovery" | "login",
 ) {
-  const action = purpose === "signup" ? "signup" : "password reset";
+  const action =
+    purpose === "signup"
+      ? "signup"
+      : purpose === "login"
+        ? "sign-in"
+        : "password reset";
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     redirect: "error",

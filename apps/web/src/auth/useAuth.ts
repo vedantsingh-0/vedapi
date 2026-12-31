@@ -12,8 +12,8 @@ export interface AuthState {
     expectedRole?: PortalRole,
   ) => Promise<void>;
   loginWithOtp: (
-    phone: string,
-    firebaseIdToken: string,
+    contact: string,
+    proof: string,
     expectedRole: PortalRole,
   ) => Promise<void>;
   registerPatient: (

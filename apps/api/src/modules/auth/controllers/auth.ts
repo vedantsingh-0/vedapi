@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import {
   register,
   login,
-  phoneLogin,
+  otpLogin,
   refresh,
   logout,
   logoutAll,
@@ -12,6 +12,7 @@ import { ApiError } from "../../../common/errors/api-error.js";
 import {
   loginSchema,
   phoneLoginSchema,
+  emailLoginSchema,
   registerSchema,
 } from "../schemas/auth.js";
 
@@ -65,14 +66,16 @@ export async function loginController(
   }
 }
 
-export async function phoneLoginController(
+export async function otpLoginController(
   req: Request,
   res: Response,
   next: NextFunction,
 ): Promise<void> {
   try {
-    const result = await phoneLogin(
-      phoneLoginSchema.shape.body.parse(req.body),
+    const schema =
+      req.path === "/email-login" ? emailLoginSchema : phoneLoginSchema;
+    const result = await otpLogin(
+      schema.shape.body.parse(req.body),
       req.headers["user-agent"],
       req.ip || req.socket.remoteAddress,
     );
