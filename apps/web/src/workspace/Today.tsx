@@ -1,3 +1,4 @@
+import { awaitingSession, useRunningLate } from "@/visits/useRunningLate";
 import {
   CalendarDays,
   House,
@@ -52,8 +53,14 @@ function Greeting({
         !inactive(v) &&
         !pending(v) &&
         v.status !== "COMPLETED" &&
-        Date.parse(v.end) > Date.now(),
+        (Date.parse(v.end) > Date.now() ||
+          (v.type === "Home" && awaitingSession(v.status))),
     );
+  const late = useRunningLate(
+    next?.status ?? "",
+    next?.start ?? "",
+    next?.type === "Home",
+  );
   const first = name.trim().split(/\s+/)[0];
   const h = Number(
     new Intl.DateTimeFormat("en-GB", {
@@ -82,9 +89,11 @@ function Greeting({
             </span>
             <span>
               <small>
-                {next.status === "IN_SESSION"
-                  ? "In session"
-                  : "Next appointment"}
+                {late
+                  ? "Running late"
+                  : next.status === "IN_SESSION"
+                    ? "In session"
+                    : "Next appointment"}
               </small>
               <strong>
                 {time(next.start)} · {displayName(next.patient)}

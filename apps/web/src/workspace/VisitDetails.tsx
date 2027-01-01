@@ -238,7 +238,7 @@ export function VisitDetails({
       </div>
       {visit.status === "ON_THE_WAY" && (
         <button className="ws-secondary" onClick={track}>
-          Manage tracking
+          Visit updates
         </button>
       )}
       {error && (
@@ -273,7 +273,7 @@ export function VisitDetails({
                 disabled={busy}
                 onClick={() => void act(action)}
                 className={
-                  ["decline", "no-show"].includes(action.slug)
+                  ["decline", "no-show", "on-the-way"].includes(action.slug)
                     ? "ws-secondary"
                     : "ws-button"
                 }

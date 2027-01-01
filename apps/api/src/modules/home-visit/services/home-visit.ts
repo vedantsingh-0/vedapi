@@ -264,30 +264,15 @@ export async function markHomeVisitOnTheWay(
 
   // 6. Perform the transition in a transaction
   const result = await prisma.$transaction(async (tx) => {
-    // Double-check status hasn't changed (race condition protection)
-    const currentHomeVisit = await tx.homeVisit.findUnique({
-      where: { bookingId },
-      select: { status: true },
+    const onTheWayAt = new Date();
+    const { count } = await tx.homeVisit.updateMany({
+      where: { bookingId, status: "ACCEPTED", booking: { status: "CONFIRMED", physiotherapistId } },
+      data: { status: "ON_THE_WAY", onTheWayAt },
     });
-
-    if (!currentHomeVisit || currentHomeVisit.status !== "ACCEPTED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Home visit status has changed, cannot mark on the way");
+    if (count !== 1) {
+      throw ApiError.conflict("STATUS_CHANGED", "Home visit changed. Refresh to see the latest status.");
     }
-
-    // Update HomeVisit status to ON_THE_WAY
-    const updatedHomeVisit = await tx.homeVisit.update({
-      where: { bookingId },
-      data: {
-        status: "ON_THE_WAY",
-        onTheWayAt: new Date(),
-      },
-      select: {
-        id: true,
-        bookingId: true,
-        status: true,
-        onTheWayAt: true,
-      },
-    });
+    const updatedHomeVisit = { id: homeVisit.id, bookingId, status: "ON_THE_WAY", onTheWayAt };
 
     // Create HomeVisit status history entry
     await tx.homeVisitStatusHistory.create({
@@ -370,30 +355,15 @@ export async function markHomeVisitArrived(
 
   // 6. Perform the transition in a transaction
   const result = await prisma.$transaction(async (tx) => {
-    // Double-check status hasn't changed (race condition protection)
-    const currentHomeVisit = await tx.homeVisit.findUnique({
-      where: { bookingId },
-      select: { status: true },
+    const arrivedAt = new Date();
+    const { count } = await tx.homeVisit.updateMany({
+      where: { bookingId, status: "ON_THE_WAY", booking: { status: "CONFIRMED", physiotherapistId } },
+      data: { status: "ARRIVED", arrivedAt },
     });
-
-    if (!currentHomeVisit || currentHomeVisit.status !== "ON_THE_WAY") {
-      throw ApiError.conflict("STATUS_CHANGED", "Home visit status has changed, cannot mark arrived");
+    if (count !== 1) {
+      throw ApiError.conflict("STATUS_CHANGED", "Home visit changed. Refresh to see the latest status.");
     }
-
-    // Update HomeVisit status to ARRIVED
-    const updatedHomeVisit = await tx.homeVisit.update({
-      where: { bookingId },
-      data: {
-        status: "ARRIVED",
-        arrivedAt: new Date(),
-      },
-      select: {
-        id: true,
-        bookingId: true,
-        status: true,
-        arrivedAt: true,
-      },
-    });
+    const updatedHomeVisit = { id: homeVisit.id, bookingId, status: "ARRIVED", arrivedAt };
 
     // Create HomeVisit status history entry
     await tx.homeVisitStatusHistory.create({
@@ -421,10 +391,10 @@ export async function markHomeVisitArrived(
 }
 
 /**
- * ARRIVED → IN_SESSION
+ * ACCEPTED, ON_THE_WAY or ARRIVED → IN_SESSION
  * Physiotherapist starts the treatment session at the patient's location.
  * - Only the assigned physiotherapist can perform this action
- * - HomeVisit must be in ARRIVED status
+ * - Travel is optional. Preserve legacy arrivals without inventing an arrival time.
  * - Does not change Booking status (booking remains CONFIRMED)
  * - Records sessionStartAt timestamp
  */
@@ -463,65 +433,45 @@ export async function startHomeVisitSession(
     throw ApiError.forbidden("FORBIDDEN", "Cannot modify a home visit assigned to another physiotherapist");
   }
 
-  // 4. Verify HomeVisit is in ARRIVED status
-  if (homeVisit.status !== "ARRIVED") {
-    throw ApiError.badRequest(
-      "INVALID_STATUS",
-      `Cannot start session: home visit is in ${homeVisit.status} status. Only ARRIVED visits can start a session.`
-    );
+  const from = homeVisit.status;
+  if (homeVisit.booking.status !== "CONFIRMED" ||
+      !["ACCEPTED", "ON_THE_WAY", "ARRIVED"].includes(from)) {
+    throw ApiError.badRequest("INVALID_STATUS", "Only confirmed home visits can start a session.");
   }
+  validateHomeVisitTransition(from, "IN_SESSION");
 
-  // 5. Validate the HomeVisit status transition
-  validateHomeVisitTransition("ARRIVED", "IN_SESSION");
-
-  // 6. Perform the transition in a transaction
   const result = await prisma.$transaction(async (tx) => {
-    // Double-check status hasn't changed (race condition protection)
-    const currentHomeVisit = await tx.homeVisit.findUnique({
-      where: { bookingId },
-      select: { status: true },
+    // Compare and update together: competing start/travel requests cannot both win.
+    const sessionStartAt = new Date();
+    const { count } = await tx.homeVisit.updateMany({
+      where: {
+        bookingId,
+        status: from,
+        booking: { status: "CONFIRMED", physiotherapistId },
+      },
+      data: { status: "IN_SESSION", sessionStartAt },
     });
-
-    if (!currentHomeVisit || currentHomeVisit.status !== "ARRIVED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Home visit status has changed, cannot start session");
+    if (count !== 1) {
+      throw ApiError.conflict("STATUS_CHANGED", "Home visit changed. Refresh before starting the session.");
     }
-
-    // Update HomeVisit status to IN_SESSION
-    const updatedHomeVisit = await tx.homeVisit.update({
-      where: { bookingId },
-      data: {
-        status: "IN_SESSION",
-        sessionStartAt: new Date(),
-      },
-      select: {
-        id: true,
-        bookingId: true,
-        status: true,
-        sessionStartAt: true,
-      },
-    });
-
-    // Create HomeVisit status history entry
     await tx.homeVisitStatusHistory.create({
       data: {
-        homeVisitId: updatedHomeVisit.id,
-        fromStatus: "ARRIVED",
+        homeVisitId: homeVisit.id,
+        fromStatus: from,
         toStatus: "IN_SESSION",
         changedByUserId: reqUser.sub,
         note: "Physiotherapist started the treatment session",
       },
     });
-
-    // Booking status remains CONFIRMED - no change needed
-
-    return updatedHomeVisit;
+    return { id: homeVisit.id, bookingId, status: "IN_SESSION", sessionStartAt };
   });
 
+  clearPoint(bookingId);
   return {
     homeVisitId: result.id,
     bookingId: result.bookingId,
     status: result.status,
-    sessionStartAt: result.sessionStartAt!,
+    sessionStartAt: result.sessionStartAt,
   };
 }
 

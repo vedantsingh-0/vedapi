@@ -46,9 +46,9 @@ The local therapist uses a fictional address and cannot receive live OTPs. Use t
 4. Use separate browser profiles for the two real logins. Demo role switching is only available in the private preview.
 
 ### Test an active home visit on private staging
-1. Use two different browser profiles. Save a test home address with a pin (optional) and choose a future time. In the clinician profile, accept the home visit and select On the way. The patient may need to refresh appointments to see the tracking action.
-2. Open Manage tracking and choose Share my location. Use a test position, or get consent from the person using the test device. Keep the clinician page visible. Open Track visit in the patient profile. Only the booked patient can read the latest location. The tracking screen refreshes about every three seconds. Without a pin, distance is not calculated.
-3. Test Stop sharing, resuming, and Mark arrived. Check that no point remains visible. Also try switching apps, denying access, and a failed connection. A stale point stops being returned after 45 seconds. Sharing is capped at two hours from On the way. No historical route is stored. A saved address pin remains with the address until removed.
+1. Use separate browser profiles and fictional test data. Book a home visit and accept it as the assigned clinician. Leave the appointment open past its scheduled start. Expect Running late for an accepted home visit, not a pending request or a clinic appointment. A receptionist sees only their clinic’s delayed visits.
+2. Choose Start session directly. The delay should clear and the patient should see In session. Choose Complete and confirm that the visit moves to history.
+3. Repeat with On the way (optional). Both profiles can open Visit updates. Without live tracking, verify the status and time instead of a retry prompt. If configured, test Share my location with consent and a test position. Check that starting the session stops sharing. Only the booked patient may see the latest point. A stale point expires after 45 seconds; sharing is capped at two hours from On the way. A saved address pin remains until removed.
 4. The private Site is a separate single-browser simulation. Its route, distance and arrival time are samples. Switching roles shares demo data only within the same session; reloading resets it. The API uses real browser coordinates, a relative position display and straight-line distance, not road directions or a traffic ETA.
 
 ## 4. Stop and restart

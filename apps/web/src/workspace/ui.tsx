@@ -1,3 +1,4 @@
+import { useRunningLate } from "@/visits/useRunningLate";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CalendarDays,
@@ -98,9 +99,12 @@ export function SearchBox({
   );
 }
 export function VisitStatus({ visit }: { visit: Appointment }) {
+  const late = useRunningLate(visit.status, visit.start, visit.type === "Home");
   return (
-    <span className={"ws-status s-" + visit.status}>
-      {statuses[visit.status] ?? visit.status.replace(/_/g, " ")}
+    <span className={"ws-status s-" + (late ? "LATE" : visit.status)}>
+      {late
+        ? "Running late"
+        : (statuses[visit.status] ?? visit.status.replace(/_/g, " "))}
     </span>
   );
 }

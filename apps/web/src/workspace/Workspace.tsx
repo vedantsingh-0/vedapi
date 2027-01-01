@@ -145,7 +145,7 @@ export function Workspace({
       demo ||
       detail ||
       loading ||
-      !["Dashboard", "Schedule", "Requests"].includes(section)
+      !["Dashboard", "Schedule", "Requests", "Visit tracking"].includes(section)
     )
       return;
     const interval = window.setInterval(() => {
@@ -162,7 +162,8 @@ export function Workspace({
     return () => clearInterval(timer);
   }, [today]);
   useEffect(() => {
-    document.title = "Vedapi | " + section;
+    document.title =
+      "Vedapi | " + (section === "Visit tracking" ? "Visit updates" : section);
     setMobile(false);
     setSearch(false);
     window.scrollTo(0, 0);
@@ -180,8 +181,8 @@ export function Workspace({
     setDetail(v);
   };
   const travelling = data.visits.filter((v) => v.status === "ON_THE_WAY");
-  const trip =
-    travelling.find((v) => v.id === params.get("trip")) ?? travelling[0];
+  const tripId = params.get("trip");
+  const trip = tripId ? travelling.find((v) => v.id === tripId) : travelling[0];
   const track = (v: Appointment) => {
     setDetail(null);
     setMobile(false);
@@ -223,12 +224,12 @@ export function Workspace({
             <button
               key={s}
               onClick={() => navigate(s)}
-              title={s}
-              aria-label={s}
+              title={s === "Visit tracking" ? "Visit updates" : s}
+              aria-label={s === "Visit tracking" ? "Visit updates" : s}
               aria-current={section === s ? "page" : undefined}
             >
               <Icon />
-              <span>{s}</span>
+              <span>{s === "Visit tracking" ? "Visit updates" : s}</span>
               {s === "Requests" && requests > 0 && (
                 <b aria-label={requests + " pending requests"}>{requests}</b>
               )}
@@ -342,6 +343,7 @@ export function Workspace({
           {section === "Dashboard" && trip && (
             <TripBanner
               name={displayName(trip.patient)}
+              start={trip.start}
               open={() => track(trip)}
               therapist
             />
@@ -363,12 +365,13 @@ export function Workspace({
                 }}
                 refresh={load}
                 back={() => navigate("Schedule")}
-                arrive={async () => {
+                startSession={async () => {
                   await gateway.transition(trip, {
-                    slug: "arrived",
-                    label: "Arrived",
+                    slug: "start",
+                    label: "Start session",
                   });
                   await load();
+                  navigate("Schedule");
                 }}
               />
             ) : (

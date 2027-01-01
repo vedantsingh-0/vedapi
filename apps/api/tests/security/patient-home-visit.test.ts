@@ -1197,6 +1197,40 @@ describe("Patient home visit flow", () => {
       vi.unstubAllEnvs();
     }
   });
+  it("starts a confirmed home visit without travel or arrival and records only actual transitions", async () => {
+    const created = await book(patient, randomUUID(), "09:00").expect(201);
+    const id = created.body.booking.id;
+    const change = (action: string, token = therapist) =>
+      request(app)
+        .patch("/api/home-visits/" + id + "/" + action)
+        .set("Authorization", auth(token))
+        .send({});
+    try {
+      await change("start").expect(400);
+      await change("accept").expect(200);
+      await change("start", patient).expect(403);
+      await change("start", otherTherapist).expect(403);
+      await change("complete").expect(400);
+      await change("start").expect(200);
+      await change("on-the-way").expect(400);
+      await change("start").expect(400);
+      await change("complete").expect(200);
+      const stored = await db.homeVisit.findUniqueOrThrow({
+        where: { bookingId: id },
+        include: { booking: true, statusHistory: true },
+      });
+      expect(stored.status).toBe("COMPLETED");
+      expect(stored.booking.status).toBe("COMPLETED");
+      expect(stored.arrivedAt).toBeNull();
+      expect(stored.onTheWayAt).toBeNull();
+      expect(stored.sessionStartAt).toBeInstanceOf(Date);
+      expect(stored.statusHistory.filter((h) => h.toStatus === "IN_SESSION")).toMatchObject([
+        { fromStatus: "ACCEPTED" },
+      ]);
+    } finally {
+      await db.booking.delete({ where: { id } });
+    }
+  });
   it("follows a visit through completion and shares notes only with the booked patient", async () => {
     const r = await book(patient, randomUUID(), "09:00");
     expect(r.status).toBe(201);
@@ -1205,7 +1239,6 @@ describe("Patient home visit flow", () => {
     for (const [action, status] of [
       ["accept", "ACCEPTED"],
       ["on-the-way", "ON_THE_WAY"],
-      ["arrived", "ARRIVED"],
       ["start", "IN_SESSION"],
       ["complete", "COMPLETED"],
     ]) {
@@ -1259,7 +1292,7 @@ describe("Patient home visit flow", () => {
         expect((await read(patient)).body.point).toBeNull();
         await push(therapist).expect(204);
       }
-      if (action === "arrived") {
+      if (action === "start") {
         expect((await read(patient)).body).toMatchObject({
           active: false,
           point: null,
@@ -1839,6 +1872,35 @@ describe("Free intro calls and referrals", () => {
           (p: { id: string }) => p.id === provider,
         ),
       ).toBe(false);
+      const late = (key: string) =>
+        request(app).get("/api/reception/late-visits").set("Authorization", auth(key));
+      await late(patient).expect(403);
+      await late(therapist).expect(403);
+      await db.booking.update({
+        where: { id: visit.id },
+        data: { clinicId: clinic.id, status: "CONFIRMED", homeVisit: { create: { status: "ACCEPTED" } } },
+      });
+      expect((await late(token).expect(200)).body.visits).toEqual([]);
+      const past = new Date(Date.now() - 60000);
+      await db.booking.update({
+        where: { id: visit.id },
+        data: { scheduledStart: past, scheduledEnd: new Date(+past + 45 * 60000) },
+      });
+      await db.booking.update({ where: { id: visit.id }, data: { clinicId: null } });
+      expect((await late(token).expect(200)).body.visits).toEqual([]);
+      await db.booking.update({ where: { id: visit.id }, data: { clinicId: clinic.id } });
+      const overdue = await late(token).expect(200);
+      expect(overdue.headers["cache-control"]).toContain("no-store");
+      expect(overdue.body.visits).toEqual([{
+        id: visit.id,
+        scheduledStart: past.toISOString(),
+        physiotherapist: { displayName: "one" },
+        homeVisit: { status: "ACCEPTED" },
+      }]);
+      await db.homeVisit.update({ where: { bookingId: visit.id }, data: { status: "ON_THE_WAY" } });
+      expect((await late(token).expect(200)).body.visits).toHaveLength(1);
+      await db.homeVisit.update({ where: { bookingId: visit.id }, data: { status: "IN_SESSION" } });
+      expect((await late(token).expect(200)).body.visits).toEqual([]);
       await db.user.update({
         where: { id: staff },
         data: { accountStatus: "INACTIVE" },

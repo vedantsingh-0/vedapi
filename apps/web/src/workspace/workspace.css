@@ -723,6 +723,10 @@
   color: #41565a;
   flex: none;
 }
+.ws-status.s-LATE {
+  background: #fff2d8;
+  color: #85470c;
+}
 .ws-status.s-COMPLETED {
   background: #e3f5eb;
   color: #14714a;

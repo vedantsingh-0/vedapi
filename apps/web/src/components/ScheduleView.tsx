@@ -1,3 +1,4 @@
+import { useRunningLate } from "@/visits/useRunningLate";
 import type { AssignedBooking, AssignedHomeVisit } from "@/schedule/types";
 import {
   availableHomeVisitActions,
@@ -57,10 +58,11 @@ function statusBadge(status: string): string {
   return map[status] ?? "bg-gray-100 text-gray-700";
 }
 
-function StatusBadge({ status }: { status: string }) {
+function StatusBadge({ status, start }: { status: string; start?: string }) {
+  const late = useRunningLate(status, start ?? "", !!start);
   return (
-    <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusBadge(status)}`}>
-      {status.replace(/_/g, " ")}
+    <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${late ? "bg-amber-100 text-amber-800" : statusBadge(status)}`}>
+      {late ? "Running late" : status.replace(/_/g, " ")}
     </span>
   );
 }
@@ -242,7 +244,7 @@ export function ScheduleView({
                               {hv.booking.durationMinutes} min &middot; Home visit
                             </p>
                           </div>
-                          <StatusBadge status={hv.status} />
+                          <StatusBadge status={hv.status} start={hv.booking.scheduledStart} />
                         </div>
                         {actions.length > 0 && (
                           <div className="mt-3 flex flex-wrap gap-2">
@@ -252,7 +254,9 @@ export function ScheduleView({
                                   type="button"
                                   disabled={busyVisitId !== null}
                                   onClick={() => onAction(hv, action)}
-                                  className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"
+                                  className={action.slug === "on-the-way"
+                                    ? "rounded-md border border-blue-600 px-3 py-1.5 text-sm font-medium text-blue-700 disabled:opacity-60"
+                                    : "rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"}
                                 >
                                   {busyVisitId === hv.id ? "Working..." : action.label}
                                 </button>

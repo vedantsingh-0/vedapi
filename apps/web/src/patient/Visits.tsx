@@ -1,3 +1,4 @@
+import { useRunningLate } from "@/visits/useRunningLate";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -34,9 +35,14 @@ import {
 import type { SessionNote } from "@/schedule/notes-api";
 
 export function Status({ visit }: { visit: Visit }) {
+  const late = useRunningLate(
+    visit.status,
+    start(visit),
+    visit.type !== "Clinic",
+  );
   return (
-    <span className={"ws-status s-" + visit.status}>
-      {visitStatus(visit.status)}
+    <span className={"ws-status s-" + (late ? "LATE" : visit.status)}>
+      {late ? "Running late" : visitStatus(visit.status)}
     </span>
   );
 }
@@ -304,9 +310,9 @@ export function Detail({
               : "Address unavailable"}
         </p>
       </div>
-      {visit.status === "ON_THE_WAY" && (
+      {!clinic && visit.status === "ON_THE_WAY" && (
         <button onClick={track} className="ws-button">
-          Track visit
+          Visit updates
         </button>
       )}
       {!clinic && step >= 0 && (

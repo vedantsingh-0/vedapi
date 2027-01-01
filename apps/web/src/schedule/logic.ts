@@ -20,7 +20,7 @@ export type HomeVisitStatus =
 
 export interface HomeVisitAction {
   /** allow-listed path segment: PATCH /api/home-visits/:bookingId/<slug> */
-  slug: "accept" | "on-the-way" | "arrived" | "start" | "complete" | "no-show";
+  slug: "accept" | "on-the-way" | "start" | "complete" | "no-show";
   label: string;
 }
 
@@ -28,20 +28,23 @@ export interface HomeVisitAction {
  * Actions available to the assigned physiotherapist for a home visit status.
  *
  * This MIRRORS the backend's VALID_TRANSITIONS (status-transitions.ts) plus the
- * six routed physio endpoints (accept/on-the-way/arrived/start/complete/no-show).
+ * physio actions available in the schedule.
  * The frontend mapping is UX-only: the backend re-validates every transition and
  * role - a mismatch can only cause a visible error, never an unauthorized action.
  *
- * ASSIGNED -> ACCEPTED -> ON_THE_WAY -> ARRIVED -> IN_SESSION -> COMPLETED
+ * ASSIGNED -> ACCEPTED -> (optional ON_THE_WAY) -> IN_SESSION -> COMPLETED
  * ARRIVED -> NO_SHOW. Terminal: COMPLETED, CANCELLED, NO_SHOW.
  */
 const HOME_VISIT_ACTIONS: Record<HomeVisitStatus, readonly HomeVisitAction[]> = {
   REQUESTED: [],
   ASSIGNED: [{ slug: "accept", label: "Accept" }],
-  ACCEPTED: [{ slug: "on-the-way", label: "On the way" }],
-  ON_THE_WAY: [{ slug: "arrived", label: "Arrived" }],
+  ACCEPTED: [
+    { slug: "start", label: "Start session" },
+    { slug: "on-the-way", label: "On the way (optional)" },
+  ],
+  ON_THE_WAY: [{ slug: "start", label: "Start session" }],
   ARRIVED: [
-    { slug: "start", label: "Start treatment" },
+    { slug: "start", label: "Start session" },
     { slug: "no-show", label: "No-show" },
   ],
   IN_SESSION: [{ slug: "complete", label: "Complete" }],

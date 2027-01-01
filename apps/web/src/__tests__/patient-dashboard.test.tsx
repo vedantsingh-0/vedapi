@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { combine } from "@/patient/gateway";
 import { canCancel, divide, stepOf, dateOf } from "@/patient/model";
-import { VisitRows } from "@/patient/Visits";
+import { isRunningLate } from "@/visits/useRunningLate";
+import { Status, VisitRows } from "@/patient/Visits";
 import { dashboardFor, signInRole } from "@/auth/roles";
 import { callTime, halfHours, visitPrice, clinicPrice } from "@/intro/api";
 import { distance, formatDistance } from "@/tracking/api";
@@ -30,7 +31,10 @@ const clinic = {
   id: "b",
   scheduledStart: "2026-12-31T18:00:00Z",
 };
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 describe("Patient dashboard", () => {
   it("uses the home lifecycle once and includes clinic appointments in time order", () => {
     const visits = combine([home], [booking, clinic]);
@@ -54,6 +58,51 @@ describe("Patient dashboard", () => {
     expect(upcoming).toEqual([home]);
     expect(completed).toHaveLength(1);
     expect(past).toHaveLength(3);
+  });
+  it("uses the scheduled instant, not the acceptance time, for the running-late hint", () => {
+    const time = Date.parse(booking.scheduledStart);
+    for (const state of ["ACCEPTED", "ON_THE_WAY"]) {
+      expect(isRunningLate(state, booking.scheduledStart, time)).toBe(false);
+      expect(isRunningLate(state, booking.scheduledStart, time + 1)).toBe(true);
+    }
+    for (const state of [
+      "REQUESTED",
+      "ASSIGNED",
+      "ARRIVED",
+      "IN_SESSION",
+      "COMPLETED",
+      "CANCELLED",
+      "NO_SHOW",
+    ]) {
+      expect(isRunningLate(state, booking.scheduledStart, time + 1)).toBe(
+        false,
+      );
+    }
+    expect(isRunningLate("ACCEPTED", "invalid", time)).toBe(false);
+  });
+  it("keeps delayed home visits visible and never labels clinic appointments late", () => {
+    const late = { ...home, status: "ACCEPTED" };
+    const now = Date.parse(booking.scheduledStart) + 3600000;
+    vi.setSystemTime(now);
+    expect(divide([late], now).upcoming).toEqual([late]);
+    expect(renderToStaticMarkup(<Status visit={late} />)).toContain(
+      "Running late",
+    );
+    expect(
+      renderToStaticMarkup(<Status visit={{ ...late, type: "Clinic" }} />),
+    ).toContain("Confirmed");
+    expect(
+      renderToStaticMarkup(
+        <Status visit={{ ...late, status: "IN_SESSION" }} />,
+      ),
+    ).not.toContain("Running late");
+  });
+  it("does not require travel or arrival in the patient progress list", () => {
+    expect(stepOf({ ...home, status: "ACCEPTED" })).toBe(1);
+    expect(stepOf(home)).toBe(1);
+    expect(stepOf({ ...home, status: "ARRIVED" })).toBe(1);
+    expect(stepOf({ ...home, status: "IN_SESSION" })).toBe(2);
+    expect(stepOf({ ...home, status: "COMPLETED" })).toBe(3);
   });
   it("allows cancellation before travel and for eligible clinic visits", () => {
     expect(canCancel(home)).toBe(false);

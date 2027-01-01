@@ -1,3 +1,5 @@
+import { ApiError } from "@/api/client";
+import { isRunningLate, useRunningLate } from "@/visits/useRunningLate";
 import { useEffect, useRef, useState } from "react";
 import {
   Clock3,
@@ -16,13 +18,16 @@ import "./tracking.css";
 
 export function TripBanner({
   name,
+  start,
   open,
   therapist = false,
 }: {
   name: string;
+  start: string;
   open: () => void;
   therapist?: boolean;
 }) {
+  const late = useRunningLate("ON_THE_WAY", start, true);
   return (
     <section className="vt-banner">
       <span className="vt-icon">
@@ -30,16 +35,20 @@ export function TripBanner({
       </span>
       <div>
         <strong>
-          {therapist ? "Travel to " + name : name + " is on the way"}
+          {late
+            ? "Running late · " + name
+            : therapist
+              ? "Travel to " + name
+              : name + " is on the way"}
         </strong>
         <p>
           {therapist
-            ? "Share your location for this visit only."
-            : "Check visit status and location updates."}
+            ? "Start the session when you reach the patient."
+            : formatVisit(start) + " IST"}
         </p>
       </div>
       <button className="ws-button" onClick={open}>
-        {therapist ? "Manage tracking" : "Track visit"}
+        Visit updates
       </button>
     </section>
   );
@@ -57,17 +66,18 @@ export function Trip({
   therapist = false,
   back,
   refresh,
-  arrive,
+  startSession,
 }: {
   trip: Journey;
   tracking: Tracking;
   therapist?: boolean;
   back: () => void;
   refresh: () => void;
-  arrive?: () => Promise<void>;
+  startSession?: () => Promise<void>;
 }) {
   const [state, setState] = useState<TripState | null>(null);
   const [error, setError] = useState("");
+  const [noMap, setNoMap] = useState(false);
   const [note, setNote] = useState("");
   const [sharing, setSharing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -87,6 +97,7 @@ export function Trip({
     let alive = true,
       timer: number;
     setReady(false);
+    setNoMap(false);
     setState(null);
     function close() {
       window.clearTimeout(timer);
@@ -150,6 +161,13 @@ export function Trip({
         );
       } catch (e) {
         if (!alive) return;
+        if (e instanceof ApiError && e.code === "TRACKING_NOT_CONFIGURED") {
+          close();
+          setState(null);
+          setNoMap(true);
+          setError("");
+          return;
+        }
         fail();
         setError(errorMessage(e));
       }
@@ -188,12 +206,18 @@ export function Trip({
     if (!failed) stop.current = release;
   }
   async function finish() {
-    if (!arrive || busy) return;
+    if (!startSession || busy) return;
     setBusy(true);
     try {
-      await arrive();
+      await startSession();
+      setNoMap(false);
       terminate.current?.();
-      setState({ active: false, point: null, target: null, status: "ARRIVED" });
+      setState({
+        active: false,
+        point: null,
+        target: null,
+        status: "IN_SESSION",
+      });
     } catch (e) {
       setNote(errorMessage(e));
     } finally {
@@ -209,8 +233,9 @@ export function Trip({
   const elapsed = point
     ? Math.max(0, Math.floor((clock - point.receivedAt) / 1000))
     : 0;
+  const late = isRunningLate(state?.status ?? "ON_THE_WAY", trip.start, clock);
   const heading = !state
-    ? "Visit tracking"
+    ? "Visit updates"
     : state.active
       ? therapist
         ? "On the way to " + trip.name
@@ -224,9 +249,11 @@ export function Trip({
           <p>
             {demo
               ? "Simulation only · No real location is shared"
-              : therapist
-                ? "Share only while travelling to this patient."
-                : "Updates from your assigned physiotherapist"}
+              : noMap
+                ? trip.service
+                : therapist
+                  ? "Share only while travelling to this patient."
+                  : "Updates from your assigned physiotherapist"}
           </p>
         </div>
         <button className="ws-secondary" onClick={back}>
@@ -241,7 +268,24 @@ export function Trip({
           </button>
         </div>
       )}
-      {!state && !error && (
+      {late && !noMap && !error && (
+        <strong className="ws-status s-LATE">Running late</strong>
+      )}
+      {noMap && (
+        <div className="ws-panel vt-card">
+          <h2>{trip.name}</h2>
+          <p>
+            <Clock3 />
+            {formatVisit(trip.start)} IST
+          </p>
+          <p>
+            <Navigation />
+            {late ? "Running late · On the way" : "On the way"}
+          </p>
+          <p>Live location is unavailable for this visit.</p>
+        </div>
+      )}
+      {!state && !error && !noMap && (
         <div className="ws-empty" role="status">
           Checking visit status…
         </div>
@@ -329,8 +373,8 @@ export function Trip({
                   Only this patient can see your live position.{" "}
                   {state.realtime &&
                     "Vedapi saves a location checkpoint about every 20 seconds during sharing. Checkpoints are scheduled for deletion after 24 hours."}{" "}
-                  Keep this screen open. Sharing stops when you leave or mark
-                  arrival.
+                  Keep this screen open. Sharing stops when you leave or start
+                  the session.
                 </p>
                 <button
                   className={sharing ? "ws-secondary" : "ws-button"}
@@ -366,19 +410,21 @@ export function Trip({
                   : "Your physiotherapist has not shared a recent location. The visit can still go ahead."}
               </p>
             )}
-            {therapist && arrive && (
-              <button
-                disabled={busy}
-                className="ws-button"
-                onClick={() => void finish()}
-              >
-                {busy ? "Updating…" : "Mark arrived"}
-              </button>
-            )}
-            {note && <p role="status">{note}</p>}
           </div>
         </div>
       )}
+      {therapist &&
+        startSession &&
+        (noMap || state?.status === "ON_THE_WAY") && (
+          <button
+            disabled={busy}
+            className="ws-button"
+            onClick={() => void finish()}
+          >
+            {busy ? "Updating…" : "Start session"}
+          </button>
+        )}
+      {note && <p role="status">{note}</p>}
     </section>
   );
 }

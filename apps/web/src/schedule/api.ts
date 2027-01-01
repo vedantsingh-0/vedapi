@@ -4,7 +4,7 @@
  *  GET  /api/bookings/assigned?page=1&limit=100  (PHYSIOTHERAPIST)
  *  GET  /api/home-visits/assigned?page=1&limit=100 (PHYSIOTHERAPIST)
  *  PATCH /api/home-visits/:bookingId/<action>     (PHYSIOTHERAPIST)
- *      action in allow-list: accept | on-the-way | arrived | start | complete | no-show
+ *      action in allow-list: accept | on-the-way | start | complete | no-show
  *      :id is the BOOKING id (backend resolves HomeVisit by bookingId).
  *
  * Both list schemas allow limit up to 100. Patient data is whatever the

@@ -219,7 +219,7 @@ export async function markArrivedController(
 
 /**
  * PATCH /api/home-visits/:id/start
- * ARRIVED → IN_SESSION (assigned physiotherapist only).
+ * ACCEPTED, ON_THE_WAY or ARRIVED → IN_SESSION (assigned physiotherapist only).
  */
 export async function startSessionController(
   req: Request,

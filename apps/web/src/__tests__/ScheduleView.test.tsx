@@ -151,11 +151,22 @@ describe("ScheduleView lifecycle actions", () => {
     expect(html).not.toContain("Complete");
   });
 
-  it("shows Start treatment and No-show for an ARRIVED home visit", () => {
+  it("offers Start session with optional travel and never requires a separate arrival", () => {
+    for (const state of ["ACCEPTED", "ON_THE_WAY"]) {
+      const html = renderToStaticMarkup(
+        <ScheduleView {...baseProps({ homeVisits: [homeVisit(state)] })} />,
+      );
+      expect(html).toContain("Start session");
+      expect(html).not.toContain("Arrived");
+      expect(html.includes("On the way (optional)")).toBe(state === "ACCEPTED");
+    }
+  });
+
+  it("shows Start session and No-show for an ARRIVED home visit", () => {
     const html = renderToStaticMarkup(
       <ScheduleView {...baseProps({ homeVisits: [homeVisit("ARRIVED")] })} />,
     );
-    expect(html).toContain("Start treatment");
+    expect(html).toContain("Start session");
     expect(html).toContain("No-show");
   });
 
