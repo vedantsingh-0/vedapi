@@ -13,15 +13,14 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("does not expose SMS options or endpoints even with legacy SMS settings", async () => {
-  vi.stubEnv("VEDAPI_FIREBASE_MODE", "pilot");
-  vi.stubEnv("VEDAPI_ALLOW_REAL_SMS", "true");
-  vi.stubEnv("FIREBASE_PROJECT_ID", "test-only");
+it("exposes only email verification and no phone endpoints", async () => {
+  vi.stubEnv("RESEND_API_KEY", "fixture-only");
+  vi.stubEnv("VEDAPI_EMAIL_FROM", "sender@example.test");
+  vi.stubEnv("VEDAPI_EMAIL_OTP_SECRET", "fixture-only".repeat(4));
   const options = await request(app)
     .get("/api/auth/signup-options")
     .expect(200);
-  expect(options.body).not.toHaveProperty("phoneVerification");
-  expect(options.body).not.toHaveProperty("firebase");
+  expect(options.body).toEqual({ emailVerification: true });
   for (const path of [
     "phone-login",
     "phone-code",
