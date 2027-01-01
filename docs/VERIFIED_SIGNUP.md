@@ -1,8 +1,9 @@
 # Vedapi: email verification and private staging
 
 Patient and physiotherapist signup, OTP login and password recovery use email only.
-The mobile OTP button is disabled. There is no Firebase authentication or SMS delivery
-in this build. Do not connect a live SMS provider to this revision.
+The mobile OTP button is disabled. No phone authentication or SMS provider settings
+are needed. Remove obsolete phone settings only from services running this revision.
+Keep the historical database migrations intact.
 
 ## Account rules
 
