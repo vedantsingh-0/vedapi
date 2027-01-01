@@ -10,15 +10,18 @@ in this build. Do not connect a live SMS provider to this revision.
   after ten minutes and is single-use. Each code is bound to the email and purpose.
   A new request replaces the previous code. Delivery is limited to one per minute,
   five per address per hour and 120 per hour across the database.
-- Signup still requires a password. Email verification does not approve a practitioner.
-  A physiotherapist needs professional approval before sign-in. Pending applicants can
-  submit missing documents separately. Staff use the separate staff login.
-- OTP login and reset require an already verified login email. Do not infer ownership
-  from a callback, a patient record or an unverified address. A password reset revokes
-  existing sessions, does not sign the user in and cannot change the role or approval.
-- Existing users can still use their password. For a previously verified mobile-only
-  login choose **Use password** then **Use mobile + password**. Without a verified email,
-  recovery needs identity-checked support. Do not backfill verification or create duplicates.
+- Signup requires a password and an email code. Email verification does not approve a
+  practitioner. A physiotherapist needs professional approval before sign-in. Pending
+  applicants can add missing documents with the original password and a separate email
+  code. Staff credentials are accepted only on the staff portal.
+- **Email OTP** requires an already verified login address. **Password + OTP** also
+  checks the original password and can verify a legacy address in the same transaction.
+  Neither a password nor an unverified email alone grants a public session.
+- Recovery requires a verified login email. Reset revokes old sessions, does not create a
+  session and cannot change a role or approval. Never infer ownership from a callback or
+  a profile contact. Before rollout, check for mobile-only accounts and arrange an
+  identity-checked migration. They cannot use the email-only flows without support. Public refresh also requires a
+  verified address. Existing short-lived access tokens are not revoked by deployment.
 
 ## API
 
@@ -26,18 +29,20 @@ in this build. Do not connect a live SMS provider to this revision.
 | --- | --- | --- |
 | Signup | /api/auth/email-code | /api/auth/register |
 | Login | /api/auth/login/email-code | /api/auth/email-login |
+| Pending documents | /api/auth/pending-documents/email-code | /api/auth/pending-documents |
 | Reset | /api/auth/recovery/email-code | /api/auth/recovery/reset |
 
-Each request takes only an email. Completion requires email and emailCode, plus the
-usual signup fields, expectedRole for login, or the new password for reset. The API
-does not expose a code or check whether a user exists when requesting login or reset.
-The phone endpoints are removed. GET /api/auth/signup-options reports phoneVerification
-as false. Legacy phone records and migrations are preserved; no database rewrite is required.
+Code requests accept only an email. Completion requires email and emailCode plus the
+signup fields, expectedRole for login, the new password for reset, or the original
+password and documents for a pending application. Password + OTP uses /api/auth/login
+with expectedRole and password. No code is included in the API response. Requests do
+not disclose whether an account exists. GET /api/auth/signup-options reports only
+emailVerification. Legacy records and historical migrations are preserved.
 
 ## Local tests and private staging
 
 Use [LOCAL_SETUP.md](LOCAL_SETUP.md) with the isolated local test database. The following
-tests mock delivery, require no Resend keys and do not send live messages:
+tests mock delivery, require no Resend keys and do not send live messages. Run:
 
 ```sh
 npm run test -w apps/api -- tests/security/email-verification.test.ts tests/security/mobile-verification.test.ts
@@ -54,8 +59,8 @@ verify a domain you control via DNS. Configure all three variables **on the serv
 - VEDAPI_EMAIL_OTP_SECRET: a new independent random secret of at least 32 characters.
 
 Do not copy secrets between environments or put them in frontend variables. If all
-three are absent, private staging permits password login but not signup, email OTP or
-reset. Partial configuration fails startup. Production requires email delivery.
+three are absent, private staging permits staff login but not public account flows.
+Partial configuration fails startup. Production requires email delivery.
 Do not deploy an email-only build to an SMS test service without the email settings.
 
 Before switching a branch, check the deployed revision, staged changes, environment and

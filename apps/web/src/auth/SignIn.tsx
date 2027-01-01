@@ -7,12 +7,11 @@ import {
   EyeOff,
   LockKeyhole,
   Mail,
-  Smartphone,
   UserRound,
   Stethoscope,
   Gift,
 } from "lucide-react";
-import { identity } from "./identity";
+import type { AuthState } from "./useAuth";
 import { documents } from "./documentFiles";
 import { DocumentFields } from "./Documents";
 import { api, ApiError } from "@/api/client";
@@ -21,30 +20,12 @@ import "./signin.css";
 import { dashboardFor, signInRole, type PortalRole } from "./roles";
 
 type SignupOptions = { emailVerification: boolean };
-type Props = {
-  loginWithOtp: (
-    contact: string,
-    proof: string,
-    expectedRole: PortalRole,
-  ) => Promise<void>;
-  login: (
-    contact: string,
-    password: string,
-    expectedRole?: PortalRole,
-  ) => Promise<void>;
-  registerPatient: (
-    name: string,
-    contact: string,
-    password: string,
-    referralCode: string | undefined,
-    code: string,
-  ) => Promise<void>;
+type Props = Pick<AuthState, "loginWithOtp" | "registerPatient"> & {
   demo?: boolean;
   from?: string;
   sessionError?: string | null;
 };
 export function SignIn({
-  login,
   loginWithOtp,
   registerPatient,
   demo = false,
@@ -77,19 +58,20 @@ export function SignIn({
   const [academic, setAcademic] = useState(false);
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
-  const [useMobile, setUseMobile] = useState(false);
   const [options, setOptions] = useState<SignupOptions | null>(null);
   const [preferPassword, setPreferPassword] = useState(false);
   const signingIn = !demo && !verifying && !uploading;
   const available = options?.emailVerification;
-  const otpLogin = signingIn && !preferPassword && available !== false;
-  const needsCode = verifying || otpLogin;
-  const byEmail = needsCode || !useMobile;
-  const sendLabel = "Send email code";
-  const channel = byEmail ? "email" : "phone";
-  const target = byEmail ? contact.trim().toLowerCase() : contact.trim();
+  const target = contact.trim().toLowerCase();
+  const codePath = signingIn
+    ? "login/email-code"
+    : recovering
+      ? "recovery/email-code"
+      : uploading
+        ? "pending-documents/email-code"
+        : "email-code";
   useEffect(() => {
-    if (demo || uploading) return;
+    if (demo) return;
     let current = true;
     setOptions(null);
     api
@@ -98,19 +80,13 @@ export function SignIn({
         if (current) setOptions(result);
       })
       .catch(() => {
-        if (current) {
-          if (!verifying) setPreferPassword(true);
-          setError(
-            verifying
-              ? "Could not check verification options. Refresh this page to try again."
-              : "Could not check OTP availability. Use your password or refresh to try again.",
-          );
-        }
+        if (current)
+          setError("Could not check email verification. Refresh to try again.");
       });
     return () => {
       current = false;
     };
-  }, [verifying, demo, uploading]);
+  }, [demo]);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [reveal, setReveal] = useState(false);
@@ -129,11 +105,11 @@ export function SignIn({
     return () => {
       attempt.value++;
     };
-  }, [contact, byEmail, registering, recovering, role, uploading, otpLogin]);
+  }, [contact, role, codePath, preferPassword]);
   const codeInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (needsCode && sentTo && !busy) codeInput.current?.focus();
-  }, [needsCode, sentTo, busy]);
+    if (sentTo && !busy) codeInput.current?.focus();
+  }, [sentTo, busy]);
   useEffect(() => {
     if (!resendAt) return;
     const timer = setTimeout(
@@ -144,15 +120,7 @@ export function SignIn({
   }, [resendAt]);
   async function send() {
     const current = generation.current.value;
-    await api.post(
-      otpLogin
-        ? "/api/auth/login/email-code"
-        : recovering
-          ? "/api/auth/recovery/email-code"
-          : "/api/auth/email-code",
-      { email: target },
-      false,
-    );
+    await api.post("/api/auth/" + codePath, { email: target }, false);
     if (generation.current.value !== current) return;
     setSentTo(target);
     setCode("");
@@ -175,28 +143,22 @@ export function SignIn({
   }
   const action = busy
     ? "Please wait…"
-    : otpLogin
-      ? sentTo
+    : !sentTo
+      ? "Send email code"
+      : signingIn
         ? "Verify OTP and sign in"
-        : sendLabel
-      : verifying
-        ? sentTo
-          ? "Verify email and " +
-            (recovering
-              ? "reset password"
-              : applying
-                ? "submit application"
-                : "create account")
-          : sendLabel
-        : uploading
-          ? "Submit for verification"
-          : "Sign in";
+        : recovering
+          ? "Verify email and reset password"
+          : uploading
+            ? "Verify email and submit documents"
+            : applying
+              ? "Verify email and submit application"
+              : "Verify email and create account";
   const home = demo ? "/login" : "/";
   function choose(next: PortalRole) {
     if (next === role && !verifying && !uploading) return;
     setParams({ role: next.toLowerCase() }, { replace: true });
     setContact("");
-    setUseMobile(false);
     setPreferPassword(false);
     setPassword("");
     setConfirm("");
@@ -216,7 +178,6 @@ export function SignIn({
       },
     );
     setResetDone(false);
-    setUseMobile(false);
     setPreferPassword(false);
     setAcademic(false);
     setSubmitted(false);
@@ -243,12 +204,17 @@ export function SignIn({
     }
     setBusy(true);
     try {
-      if (needsCode && !sentTo) {
+      if (!sentTo) {
         if (available) await send();
         return;
       }
-      if (otpLogin) {
-        await loginWithOtp(target, code, role);
+      if (signingIn) {
+        await loginWithOtp(
+          target,
+          code,
+          role,
+          preferPassword ? password : undefined,
+        );
       } else if (recovering) {
         await api.post(
           "/api/auth/recovery/reset",
@@ -268,7 +234,8 @@ export function SignIn({
         await api.post(
           "/api/auth/pending-documents",
           {
-            ...identity(target),
+            email: target,
+            emailCode: code,
             password,
             licenseNumber: String(form.get("licenseNumber")).trim(),
             documents: files,
@@ -342,7 +309,6 @@ export function SignIn({
           referral.trim() || undefined,
           code,
         );
-      else await login(target, password, role);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -398,12 +364,12 @@ export function SignIn({
             {recovering
               ? "Use the verified email address on your account. Resetting signs you out on all devices."
               : uploading
-                ? "Use the mobile number or email and password from your pending application. This does not sign you in."
+                ? "Use your application email and password. We’ll send a code before you submit documents."
                 : applying
                   ? "Submit your details for review. Sign-in requires professional approval."
                   : registering
                     ? "Register as a patient to book your first visit."
-                    : "Choose your role to continue."}
+                    : "Choose your role and verify your email to sign in."}
           </p>
           {!verifying && !uploading && (
             <div className="vd-roles" role="group" aria-label="Account role">
@@ -431,11 +397,9 @@ export function SignIn({
             <div className="vd-method" role="group" aria-label="Sign-in method">
               <button
                 type="button"
-                aria-pressed={otpLogin}
-                disabled={busy || available === false}
+                aria-pressed={!preferPassword}
+                disabled={busy}
                 onClick={() => {
-                  if (useMobile) setContact("");
-                  setUseMobile(false);
                   setPreferPassword(false);
                   setPassword("");
                   setReveal(false);
@@ -446,14 +410,14 @@ export function SignIn({
               </button>
               <button
                 type="button"
-                aria-pressed={!otpLogin}
+                aria-pressed={preferPassword}
                 disabled={busy}
                 onClick={() => {
                   setPreferPassword(true);
                   setError("");
                 }}
               >
-                Use password
+                Password + OTP
               </button>
             </div>
           )}
@@ -470,7 +434,8 @@ export function SignIn({
           )}
           {recovering && resetDone ? (
             <p className="vd-demo" role="status">
-              Password updated. Sign in with your new password.
+              Password updated. Sign in with an email code or your new password
+              and a code.
             </p>
           ) : (applying || uploading) && submitted ? (
             <p className="vd-demo" role="status">
@@ -542,59 +507,23 @@ export function SignIn({
                 )}
                 <div className="vd-contact">
                   <div className="vd-contact-row">
-                    <label htmlFor={channel}>
-                      {byEmail ? "Email address" : "Mobile number"}
-                    </label>
-                    {needsCode ? (
+                    <label htmlFor="email">Email address</label>
+                    {!demo && (
                       <button type="button" disabled>
                         Mobile OTP · Coming soon
                       </button>
-                    ) : (
-                      !demo && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUseMobile(!useMobile);
-                            setContact("");
-                            setPassword("");
-                            setConfirm("");
-                            setReveal(false);
-                            setError("");
-                          }}
-                        >
-                          {byEmail
-                            ? signingIn
-                              ? "Use mobile + password"
-                              : "Use mobile"
-                            : "Use email instead"}
-                        </button>
-                      )
                     )}
                   </div>
                   <span className="vd-input">
-                    {byEmail ? <Mail /> : <Smartphone />}
+                    <Mail />
                     <input
-                      key={channel}
-                      id={channel}
-                      name={channel}
-                      type={byEmail ? "email" : "tel"}
-                      inputMode={byEmail ? "email" : "tel"}
-                      autoComplete={needsCode ? "email" : "username"}
-                      pattern={
-                        byEmail
-                          ? undefined
-                          : String.raw`(?:\+?91[ \-]?|0)?[6-9](?:[ \-]?[0-9]){9}`
-                      }
-                      title={
-                        byEmail
-                          ? undefined
-                          : "Enter a 10-digit Indian mobile number, with or without +91."
-                      }
-                      maxLength={byEmail ? 254 : 24}
+                      id="email"
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      maxLength={254}
                       required
-                      placeholder={
-                        byEmail ? "you@example.com" : "10-digit mobile number"
-                      }
+                      placeholder="you@example.com"
                       value={
                         demo
                           ? patient
@@ -605,23 +534,26 @@ export function SignIn({
                       onChange={(e) => setContact(e.target.value)}
                     />
                   </span>
-                  {(verifying || signingIn) && options && !available && (
+                  {signingIn && preferPassword && (
+                    <p className="vd-field-help">
+                      For older accounts, use your existing password and the
+                      code sent to your email.
+                    </p>
+                  )}
+                  {options && !available && (
                     <p role="status" className="vd-field-help">
-                      {signingIn
-                        ? "Email OTP is unavailable. Use your password to sign in."
-                        : "Email verification is unavailable. Contact Vedapi for help."}
+                      Email verification is unavailable. Contact Vedapi for
+                      help.
                     </p>
                   )}
                 </div>
-                {needsCode && sentTo && (
+                {sentTo && (
                   <div className="vd-code">
-                    <label htmlFor={channel + "Code"}>
-                      {otpLogin
-                        ? "One-time code (OTP)"
-                        : "Email verification code"}
+                    <label htmlFor="emailCode">
+                      Email verification code
                       <span className="vd-input">
                         <input
-                          id={channel + "Code"}
+                          id="emailCode"
                           ref={codeInput}
                           required
                           autoComplete="one-time-code"
@@ -651,7 +583,7 @@ export function SignIn({
                     </button>
                   </div>
                 )}
-                {!otpLogin && (!recovering || sentTo) && (
+                {(!signingIn || preferPassword) && (!recovering || sentTo) && (
                   <label htmlFor="password">
                     {recovering ? "New password" : "Password"}
                     <span className="vd-input">
@@ -672,10 +604,7 @@ export function SignIn({
                             ? "At least 8 characters"
                             : "Enter your password"
                         }
-                        onChange={(e) => {
-                          if (signingIn) setPreferPassword(true);
-                          setPassword(e.target.value);
-                        }}
+                        onChange={(e) => setPassword(e.target.value)}
                       />
                       <button
                         type="button"
@@ -738,7 +667,7 @@ export function SignIn({
                 <button
                   type="submit"
                   className="primary"
-                  disabled={busy || (needsCode && !available)}
+                  disabled={busy || !available}
                 >
                   {action}
                   <ArrowRight />
@@ -755,8 +684,6 @@ export function SignIn({
                   setPassword("");
                   setReveal(false);
                   setError("");
-                  if (useMobile) setContact("");
-                  setUseMobile(false);
                   setParams({ role: role.toLowerCase(), mode: "recover" });
                 }}
               >

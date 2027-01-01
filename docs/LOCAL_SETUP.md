@@ -6,14 +6,12 @@ Use a **fresh clone** or a clean branch. The preview is separate. This app talks
 
 ## 1. Get the code
 
-Choose **one** patch. Use Vedapi-launch-complete.patch for the clean GitHub snapshot at f548560 or Vedapi-launch-update.patch if you already applied the previous Vedapi realtime patch. Do not apply both. If you have another version, verify the patch before applying or start from the clean snapshot. Put the patch in your Downloads folder. From the repository root, check that your working tree is clean, then create a review branch:
+Clone the repository and check out the revision you want to test. No patch is needed.
 
-    git status --short
-    git switch -c review/vedapi-portal
-    PATCH="$HOME/Downloads/Vedapi-launch-complete.patch"
-    git apply --check "$PATCH" && git apply "$PATCH"
-
-Change PATCH to the update patch if needed. If the check fails, stop rather than forcing it; your checkout may have changed.
+    git clone https://github.com/vedantsingh-0/vedapi.git
+    cd vedapi
+    git switch review/email-only
+    npm ci
 
 ## 2. Ubuntu prerequisites
 
@@ -38,16 +36,16 @@ Setup generates a separate cluster in .vedapi-local, creates apps/api/.env, runs
 
 Visit http://localhost:5173/login. The API health check is http://localhost:4000/api/health. For a local signup test without live delivery, use the [mocked email OTP tests](VERIFIED_SIGNUP.md#local-tests-and-private-staging). The demo therapist is available for home visits in Nagwa, Bhulanpur, DLW, Chitaipur, Manduadih and Mahmoorganj, Varanasi, Uttar Pradesh. For the local test use Nagwa, PIN 221005, 09:00–18:00 IST, every day. Choose tomorrow 10:00 for a 45-minute home visit. If that slot is taken, try another time.
 
-In another browser profile, sign in as the therapist using the email and password in .vedapi-local/therapist-login.txt. Keep this file private. Accept the request, go through the visit stages, complete the visit and add a fictional session note. Back in the patient dashboard, refresh appointments and check Session notes. Both roles use the same login page. Patients go to /visits, therapists go to /dashboard. For clinic bookings select At a clinic: a 30-minute appointment starts at ₹400, and does not need a patient address. The selected clinic appears before you submit. For home visits, choose or add an address with a landmark and an optional location pin.
+The local therapist uses a fictional address and cannot receive live OTPs. Use the mocked integration tests for this fixture. For a manual two-account trial, use a private staging service with two inboxes you control. Register a test clinician and have an operator approve the application first. Keep the local fixture credentials private. Accept the request, go through the visit stages, complete the visit and add a fictional session note. Back in the patient dashboard, refresh appointments and check Session notes. Both roles use the same login page. Patients go to /visits, therapists go to /dashboard. For clinic bookings select At a clinic: a 30-minute appointment starts at ₹400, and does not need a patient address. The selected clinic appears before you submit. For home visits, choose or add an address with a landmark and an optional location pin.
 
-### Try the shared portal
+### Try the shared portal on private staging
 
 1. Sign up as a patient, open Referrals, and copy the personal code. Use it on a second, fictional patient signup. This records the referral, not a discount.
 2. Choose Book a call, select a treatment and clinician, and request a future half-hour slot in India. Use a test number only. The request is free, once per patient unless cancelled. The physiotherapist can confirm it in Intro calls. Refresh calls to see that change. This is a callback request, not a dialer or a reserved slot in the home-visit calendar.
 3. From Book a visit, select a home address, service and time. The displayed ₹600 for home visits and ₹400 for clinic visits are starting prices, not final quotes or payments. The price is agreed separately after the introductory call.
 4. Use separate browser profiles for the two real logins. Demo role switching is only available in the private preview.
 
-### Test an active home visit
+### Test an active home visit on private staging
 1. Use two different browser profiles. Save a test home address with a pin (optional) and choose a future time. In the clinician profile, accept the home visit and select On the way. The patient may need to refresh appointments to see the tracking action.
 2. Open Manage tracking and choose Share my location. Use a test position, or get consent from the person using the test device. Keep the clinician page visible. Open Track visit in the patient profile. Only the booked patient can read the latest location. The tracking screen refreshes about every three seconds. Without a pin, distance is not calculated.
 3. Test Stop sharing, resuming, and Mark arrived. Check that no point remains visible. Also try switching apps, denying access, and a failed connection. A stale point stops being returned after 45 seconds. Sharing is capped at two hours from On the way. No historical route is stored. A saved address pin remains with the address until removed.

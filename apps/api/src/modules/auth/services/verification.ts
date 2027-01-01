@@ -2,8 +2,8 @@ import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-
 import { deliver, requireDelivery } from "./delivery.js";
+
 const minute = 60000;
 const invalid = () =>
   ApiError.badRequest(
@@ -19,7 +19,7 @@ function hash(value: string) {
 function address(target: string) {
   return hash("address:" + target);
 }
-type Purpose = "signup" | "recovery" | "login";
+export type Purpose = "signup" | "recovery" | "login" | "documents";
 function codeDigest(target: string, code: string, purpose: Purpose) {
   return hash(purpose + ":" + target + ":" + code);
 }
@@ -82,11 +82,10 @@ export async function sendCode(target: string, purpose: Purpose = "signup") {
 }
 export async function checkCode(
   target: string,
-  code?: string,
+  code: string,
   purpose: Purpose = "signup",
 ) {
   requireDelivery();
-  if (!code) throw invalid();
   const addressKey = address(target);
   const record = await prisma.emailChallenge.findUnique({
     where: { addressKey },

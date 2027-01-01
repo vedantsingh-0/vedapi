@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import {
   register,
-  login,
+  staffLogin,
   otpLogin,
   refresh,
   logout,
@@ -11,6 +11,7 @@ import {
 import { ApiError } from "../../../common/errors/api-error.js";
 import {
   loginSchema,
+  staffLoginSchema,
   emailLoginSchema,
   registerSchema,
 } from "../schemas/auth.js";
@@ -44,22 +45,20 @@ export async function registerController(
   }
 }
 
-export async function loginController(
+export async function staffLoginController(
   req: Request,
   res: Response,
   next: NextFunction,
-): Promise<void> {
+) {
   try {
-    const userAgent = req.headers["user-agent"];
-    const ipAddress = req.ip || req.socket.remoteAddress;
-    const result = await login(
-      loginSchema.shape.body.parse(req.body),
-      userAgent,
-      ipAddress,
-      req.path === "/staff/login",
+    sendSession(
+      res,
+      await staffLogin(
+        staffLoginSchema.shape.body.parse(req.body),
+        req.headers["user-agent"],
+        req.ip || req.socket.remoteAddress,
+      ),
     );
-
-    sendSession(res, result);
   } catch (error) {
     next(error);
   }
@@ -69,20 +68,26 @@ export async function otpLoginController(
   req: Request,
   res: Response,
   next: NextFunction,
-): Promise<void> {
+) {
   try {
-    const result = await otpLogin(
-      emailLoginSchema.shape.body.parse(req.body),
-      req.headers["user-agent"],
-      req.ip || req.socket.remoteAddress,
+    const schema = req.path === "/login" ? loginSchema : emailLoginSchema;
+    sendSession(
+      res,
+      await otpLogin(
+        schema.shape.body.parse(req.body),
+        req.headers["user-agent"],
+        req.ip || req.socket.remoteAddress,
+      ),
     );
-    sendSession(res, result);
   } catch (error) {
     next(error);
   }
 }
 
-function sendSession(res: Response, result: Awaited<ReturnType<typeof login>>) {
+function sendSession(
+  res: Response,
+  result: Awaited<ReturnType<typeof otpLogin>>,
+) {
   res.json({
     message: "Login successful",
     user: result.user,

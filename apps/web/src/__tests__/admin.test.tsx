@@ -44,7 +44,7 @@ const render = (current: AuthUser | null, url = "/admin") =>
       <AuthContext.Provider
         value={{
           user: current,
-          login: vi.fn(),
+          staffLogin: vi.fn(),
           loginWithOtp: vi.fn(),
           logout: vi.fn(),
           loading: false,

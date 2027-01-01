@@ -21,6 +21,7 @@ import type {
   RegisterInput,
   LoginInput,
   EmailLoginInput,
+  StaffLoginInput,
 } from "../schemas/auth.js";
 
 export interface AuthTokens {
@@ -44,12 +45,9 @@ export interface UserWithProfile {
   } | null;
 }
 
-async function findAccount({
-  email,
-  phone,
-}: Pick<LoginInput, "email" | "phone">) {
+async function findAccount(email: string) {
   return prisma.user.findUnique({
-    where: phone ? { phone, phoneVerified: { not: null } } : { email },
+    where: { email },
     include: {
       patient: { select: { id: true } },
       physiotherapist: {
@@ -224,52 +222,49 @@ function portalMatches(role: string, staff: boolean) {
     : ["PATIENT", "PHYSIOTHERAPIST"].includes(role);
 }
 
-export async function login(
-  input: LoginInput,
+export async function staffLogin(
+  input: StaffLoginInput,
   userAgent?: string,
   ipAddress?: string,
-  staff = false,
-): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
-  const user = await findAccount(input);
-  const isValid = await verifyPassword(input.password, user?.passwordHash);
-  if (
-    !user ||
-    !isValid ||
-    !portalMatches(user.role, staff) ||
-    (staff && input.phone)
-  ) {
+) {
+  const user = await findAccount(input.email);
+  const valid = await verifyPassword(input.password, user?.passwordHash);
+  if (!user || !valid || !portalMatches(user.role, true))
     throw ApiError.unauthorized(
       "INVALID_CREDENTIALS",
       "Check your sign-in details and password.",
     );
-  }
-
-  return finishLogin(user, input.expectedRole, userAgent, ipAddress);
+  return finishLogin(user, undefined, userAgent, ipAddress);
 }
 
 const unavailableOtpLogin = () =>
   ApiError.unauthorized(
     "OTP_LOGIN_UNAVAILABLE",
-    "Use a verified email on your account, or sign in with your password.",
+    "Use the email on your account. For an older account, choose Password + OTP.",
   );
 
 type LoginProof = Awaited<ReturnType<typeof checkCode>>;
 
 export async function otpLogin(
-  input: EmailLoginInput,
+  input: EmailLoginInput | LoginInput,
   userAgent?: string,
   ipAddress?: string,
 ) {
   const proof = await checkCode(input.email, input.emailCode, "login");
-  const user = await findAccount({ email: input.email });
-  if (!user || !portalMatches(user.role, false) || !user.emailVerified)
+  const user = await findAccount(input.email);
+  // An older, unverified address cannot become a credential with email alone.
+  const valid =
+    "password" in input
+      ? await verifyPassword(input.password, user?.passwordHash)
+      : !!user?.emailVerified;
+  if (!user || !portalMatches(user.role, false) || !valid)
     throw unavailableOtpLogin();
   return finishLogin(user, input.expectedRole, userAgent, ipAddress, proof);
 }
 
 async function finishLogin(
   user: NonNullable<Awaited<ReturnType<typeof findAccount>>>,
-  expectedRole: LoginInput["expectedRole"],
+  expectedRole: LoginInput["expectedRole"] | undefined,
   userAgent?: string,
   ipAddress?: string,
   proof?: LoginProof,
@@ -333,7 +328,7 @@ async function finishLogin(
           role: user.role,
           accountStatus: "ACTIVE",
           email: user.email,
-          emailVerified: { not: null },
+          emailVerified: user.emailVerified,
           ...(user.role === "PATIENT"
             ? { patient: { isActive: true } }
             : {
@@ -343,7 +338,10 @@ async function finishLogin(
                 },
               }),
         },
-        data: { lastLoginAt: new Date() },
+        data: {
+          lastLoginAt: new Date(),
+          emailVerified: user.emailVerified ?? new Date(),
+        },
       });
       if (!current.count) throw unavailableOtpLogin();
     } else {
@@ -445,6 +443,13 @@ export async function refresh(
   if (!user) {
     throw ApiError.unauthorized("USER_NOT_FOUND", "User no longer exists");
   }
+
+  // Old sessions must not keep granting access to an unverified public account.
+  if (!staff && !user.emailVerified)
+    throw ApiError.unauthorized(
+      "INVALID_REFRESH_TOKEN",
+      "Verify your email and sign in again.",
+    );
 
   if (
     user.accountStatus === "SUSPENDED" ||

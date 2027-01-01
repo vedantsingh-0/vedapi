@@ -19,7 +19,7 @@ export default function AdminPage({
   reception?: boolean;
   staff?: boolean;
 }) {
-  const { user, loading, login, logout, error } = useAuth();
+  const { user, loading, staffLogin, logout, error } = useAuth();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   useEffect(() => {
@@ -37,7 +37,7 @@ export default function AdminPage({
     setBusy(true);
     setMessage("");
     try {
-      await login(
+      await staffLogin(
         String(data.get("email")).trim(),
         String(data.get("password")),
       );
@@ -127,8 +127,8 @@ export default function AdminPage({
           {user ? (
             <>
               <p>
-                You’re signed in as {user.phone ?? user.email}. This account does not have{" "}
-                {reception ? "receptionist" : "admin"} access.
+                You’re signed in as {user.phone ?? user.email}. This account
+                does not have {reception ? "receptionist" : "admin"} access.
               </p>
               <button
                 className="primary"

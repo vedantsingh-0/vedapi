@@ -6,15 +6,12 @@ export interface AuthState {
   user: AuthUser | null;
   loading: boolean;
   error: string | null;
-  login: (
-    contact: string,
-    password: string,
-    expectedRole?: PortalRole,
-  ) => Promise<void>;
+  staffLogin: (email: string, password: string) => Promise<void>;
   loginWithOtp: (
-    contact: string,
-    proof: string,
+    email: string,
+    emailCode: string,
     expectedRole: PortalRole,
+    password?: string,
   ) => Promise<void>;
   registerPatient: (
     name: string,

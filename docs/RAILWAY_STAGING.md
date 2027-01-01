@@ -1,6 +1,6 @@
 # Vedapi staging — test accounts only
 
-For email-only signup, follow [Verified signup](VERIFIED_SIGNUP.md) before switching revisions. Without a delivery provider, only existing password logins work. Signup, email OTP and password recovery are paused.
+For email-only signup, follow [Verified signup](VERIFIED_SIGNUP.md) before switching revisions. Without a delivery provider, public signup, sign-in, password recovery and document submission are paused. Staff login remains separate.
 
 The demo site is independent and uses in-memory fixtures. This branch serves the real React app and Express API on one Railway service. Use a dedicated staging database with fictional records only. Do not run scripts/vedapi-local.sh or local-therapist.mjs on Railway or Supabase.
 
@@ -12,7 +12,7 @@ The demo site is independent and uses in-memory fixtures. This branch serves the
 
 ## Test bookings and applications
 
-- Use separate browser profiles for a fictional patient and the test clinician. The staging gateway password is not the clinician password. For this staged fixture the operator can retrieve the test clinician password from the service variable VEDAPI_TEST_PHYSIO_PASSWORD. It is a copy for the operator; the app authenticates against the bcrypt hash in Postgres. Changing the variable alone does not reset the account.
+- Use separate browser profiles and inboxes you control for the fictional patient and clinician. The gateway password is not the clinician password. Use a fresh email code for each sign-in. Do not expose example.test fixtures or forward OTPs.
 - For a home visit use a fictional street address, locality Nagwa, city Varanasi, state Uttar Pradesh and PIN 221005. Choose a future time between 09:00 and 18:00 IST and allow 45 minutes for home or 30 minutes for clinic. Review the request in the physiotherapist dashboard and refresh the patient appointments after accepting it.
 - From the physiotherapist sign-in screen choose Create a physiotherapist account. Submit fictional qualifications, institution and registration number. The registration response must contain no session tokens. A platform administrator must review the independent applicant before the first login. Approval alone does not create service assignments or a schedule.
 - Choose Use my current location only at a test location. This obtains a single device position. Fetch my area and PIN is a separate opt-in that sends rounded current coordinates and the browser IP to BigDataCloud, without account details or health information. It may not return a locality or PIN; check the suggestion and enter the street and house number manually. Do not use a real patient address in staging.

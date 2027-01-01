@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { contactFields, hasContact } from "../auth/schemas/contact.js";
+import { proofFields, passwordInput } from "../auth/schemas/contact.js";
 import { z } from "zod";
 import { prisma } from "../../db.js";
 import { ApiError } from "../../common/errors/api-error.js";
+import { checkCode, consumeCode } from "../auth/services/verification.js";
 import { verifyPassword } from "../auth/utils/password.js";
 
 const signatures = {
@@ -25,19 +26,14 @@ export const documentsSchema = z
   .strict();
 const pendingSchema = z
   .object({
-    ...contactFields,
-    password: z
-      .string()
-      .min(1)
-      .max(100)
-      .refine((s) => Buffer.byteLength(s) <= 72),
+    ...proofFields,
+    password: passwordInput,
     licenseNumber: z.string().trim().min(3).max(100).optional(),
     documents: z
       .object({ registration: file, qualification: file.optional() })
       .strict(),
   })
-  .strict()
-  .refine(hasContact);
+  .strict();
 
 function key() {
   const secret = Buffer.from(process.env.VEDAPI_DOCUMENT_KEY ?? "", "base64");
@@ -161,13 +157,14 @@ export async function reviewDocuments(id: string) {
 
 export async function addMissingDocuments(body: unknown) {
   const data = pendingSchema.parse(body);
+  const proof = await checkCode(data.email, data.emailCode, "documents");
   const user = await prisma.user.findUnique({
-    where: data.phone
-      ? { phone: data.phone, phoneVerified: { not: null } }
-      : { email: data.email },
+    where: { email: data.email },
     select: {
       id: true,
       passwordHash: true,
+      emailVerified: true,
+      authVersion: true,
       role: true,
       accountStatus: true,
       physiotherapist: { select: { id: true, licenseNumber: true } },
@@ -200,6 +197,23 @@ export async function addMissingDocuments(body: unknown) {
     );
   const files = encryptDocuments(data.documents, id);
   await prisma.$transaction(async (tx) => {
+    await consumeCode(tx, proof);
+    const current = await tx.user.updateMany({
+      where: {
+        id: user.id,
+        email: data.email,
+        authVersion: user.authVersion,
+        emailVerified: user.emailVerified,
+        accountStatus: "PENDING_VERIFICATION",
+        role: "PHYSIOTHERAPIST",
+      },
+      data: { emailVerified: user.emailVerified ?? new Date() },
+    });
+    if (!current.count)
+      throw ApiError.conflict(
+        "UPLOAD_CLOSED",
+        "This application has changed. Please try again.",
+      );
     const updated = await tx.physiotherapist.updateMany({
       where: {
         id,

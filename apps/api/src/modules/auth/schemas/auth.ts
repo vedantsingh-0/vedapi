@@ -1,17 +1,8 @@
 import { documentsSchema } from "../../physiotherapist/documents.js";
-import {
-  emailAddress,
-  contactFields,
-  hasContact,
-  passwordInput,
-} from "./contact.js";
+import { emailAddress, proofFields, passwordInput } from "./contact.js";
 import { z } from "zod";
 
 const newPassword = passwordInput.refine((value) => value.length >= 8);
-const proofFields = {
-  email: emailAddress,
-  emailCode: z.string().regex(/^\d{6}$/),
-};
 export const resetSchema = z.object({
   body: z.object({ ...proofFields, password: newPassword }).strict(),
 });
@@ -76,8 +67,7 @@ const portalRole = z.enum(["PATIENT", "PHYSIOTHERAPIST"]);
 export const emailLoginSchema = z.object({
   body: z
     .object({
-      email: emailAddress,
-      emailCode: z.string().regex(/^\d{6}$/),
+      ...proofFields,
       expectedRole: portalRole,
     })
     .strict(),
@@ -85,15 +75,12 @@ export const emailLoginSchema = z.object({
 export type EmailLoginInput = z.infer<typeof emailLoginSchema.shape.body>;
 
 export const loginSchema = z.object({
-  body: z
-    .object({
-      ...contactFields,
-      password: passwordInput,
-      expectedRole: portalRole.optional(),
-    })
-    .strict()
-    .refine(hasContact),
+  body: emailLoginSchema.shape.body.extend({ password: passwordInput }),
 });
+export const staffLoginSchema = z.object({
+  body: z.object({ email: emailAddress, password: passwordInput }).strict(),
+});
+export type StaffLoginInput = z.infer<typeof staffLoginSchema.shape.body>;
 
 export const refreshSchema = z.object({
   body: z.object({

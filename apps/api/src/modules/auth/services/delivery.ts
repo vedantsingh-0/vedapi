@@ -1,3 +1,4 @@
+import type { Purpose } from "./verification.js";
 import { ApiError } from "../../../common/errors/api-error.js";
 
 function emailEnabled() {
@@ -21,7 +22,6 @@ function emailEnabled() {
 
 export function signupOptions() {
   return {
-    phoneVerification: false,
     emailVerification: emailEnabled(),
   };
 }
@@ -35,17 +35,13 @@ export function requireDelivery() {
     );
 }
 
-export async function deliver(
-  target: string,
-  code: string,
-  purpose: "signup" | "recovery" | "login",
-) {
-  const action =
-    purpose === "signup"
-      ? "signup"
-      : purpose === "login"
-        ? "sign-in"
-        : "password reset";
+export async function deliver(target: string, code: string, purpose: Purpose) {
+  const action = {
+    signup: "signup",
+    login: "sign-in",
+    recovery: "password reset",
+    documents: "document submission",
+  }[purpose];
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     redirect: "error",

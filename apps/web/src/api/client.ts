@@ -1,5 +1,5 @@
 /**
- * Minimal API client for the PhysioFlow backend.
+ * Minimal API client for the Vedapi backend.
  *
  * - Uses the existing Vite `/api` proxy (relative URLs, no base-URL config).
  * - Attaches the access token to authenticated requests.
@@ -27,7 +27,7 @@ if (typeof window !== "undefined") {
     // Browsers can disallow persistent storage. It is not needed for sign-in.
   }
 }
-export const authPath = staffPortal ? "/api/auth/staff" : "/api/auth";
+const authPath = staffPortal ? "/api/auth/staff" : "/api/auth";
 function storage() {
   return sessionStorage;
 }

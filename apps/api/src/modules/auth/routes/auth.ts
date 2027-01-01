@@ -9,7 +9,7 @@ import { z } from "zod";
 import { Router } from "express";
 import {
   registerController,
-  loginController,
+  staffLoginController,
   otpLoginController,
   refreshController,
   logoutController,
@@ -21,6 +21,7 @@ import { authenticate } from "../middleware/auth.js";
 import {
   registerSchema,
   loginSchema,
+  staffLoginSchema,
   emailLoginSchema,
   refreshSchema,
   logoutSchema,
@@ -35,24 +36,23 @@ router.use((_req, res, next) => {
 router.get("/signup-options", (_req, res) => {
   res.json(signupOptions());
 });
-router.post("/login/email-code", limitSignup, (req, res, next) => {
-  const { email } = z.object({ email: emailAddress }).strict().parse(req.body);
-  // Never reveal that an address is registered before the code is verified.
-  void sendCode(email, "login")
-    .then(() =>
-      res.status(202).json({ message: "Check your email for a sign-in code." }),
-    )
-    .catch(next);
-});
-router.post("/recovery/email-code", limitSignup, (req, res, next) => {
-  const { email } = z.object({ email: emailAddress }).strict().parse(req.body);
-  // Same delivery and response for every valid address. No account lookup here.
-  void sendCode(email, "recovery")
-    .then(() =>
-      res.status(202).json({ message: "Check your email for a reset code." }),
-    )
-    .catch(next);
-});
+// A code request never reveals whether the address already has an account.
+const requestCode = z.object({ email: emailAddress }).strict();
+for (const [path, purpose] of [
+  ["/email-code", "signup"],
+  ["/login/email-code", "login"],
+  ["/recovery/email-code", "recovery"],
+  ["/pending-documents/email-code", "documents"],
+] as const) {
+  router.post(path, limitSignup, (req, res, next) => {
+    const { email } = requestCode.parse(req.body);
+    void sendCode(email, purpose)
+      .then(() =>
+        res.status(202).json({ message: "Check your email for the code." }),
+      )
+      .catch(next);
+  });
+}
 router.post(
   "/recovery/reset",
   validate(resetSchema),
@@ -63,16 +63,6 @@ router.post(
       .catch(next);
   },
 );
-router.post("/email-code", limitSignup, (req, res, next) => {
-  const { email } = z.object({ email: emailAddress }).strict().parse(req.body);
-  void sendCode(email)
-    .then(() =>
-      res
-        .status(202)
-        .json({ message: "Check your email for the signup code." }),
-    )
-    .catch(next);
-});
 router.post(
   "/register",
   validate(registerSchema),
@@ -88,12 +78,12 @@ router.post("/pending-documents", limitAttempts, (req, res, next) => {
 });
 router.post(
   "/staff/login",
-  validate(loginSchema),
+  validate(staffLoginSchema),
   limitAttempts,
-  loginController,
+  staffLoginController,
 );
 router.post("/staff/refresh", validate(refreshSchema), refreshController);
-router.post("/login", validate(loginSchema), limitAttempts, loginController);
+router.post("/login", validate(loginSchema), limitAttempts, otpLoginController);
 router.post(
   "/email-login",
   validate(emailLoginSchema),

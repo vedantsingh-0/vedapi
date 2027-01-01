@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import type { RequestHandler } from "express";
 import { ApiError } from "../../../common/errors/api-error.js";
-import { emailAddress, mobile } from "../schemas/contact.js";
+import { emailAddress } from "../schemas/contact.js";
 
 // One Railway replica. Do not trust caller-supplied forwarding headers.
 // The delivery budget is persistent in Postgres, independent of these limits.
@@ -29,9 +29,7 @@ export const limitSignup = limit("signup", 20);
 
 function limit(scope: string, maximum: number): RequestHandler {
   return (req, res, next) => {
-    const contact =
-      mobile.safeParse(req.body?.phone).data ??
-      emailAddress.safeParse(req.body?.email).data;
+    const contact = emailAddress.safeParse(req.body?.email).data;
     const from = req.socket.remoteAddress ?? "unknown";
     const key = createHmac("sha256", process.env.JWT_SECRET!)
       .update(scope + ":" + (contact ?? from))

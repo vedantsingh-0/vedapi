@@ -1,10 +1,8 @@
-import { identity } from "./identity";
 import type { PortalRole } from "./roles";
 import { AuthContext, type AuthState } from "./useAuth";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
-  authPath,
   storedRefresh,
   clearTokens,
   hasStoredSession,
@@ -113,13 +111,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(res.user);
   }, []);
 
-  const login = useCallback(
-    async (contact: string, password: string, expectedRole?: PortalRole) => {
+  const staffLogin = useCallback(
+    async (email: string, password: string) => {
       setError(null);
       const res = await api.post<LoginResponse>(
-        authPath + "/login",
-        { ...identity(contact), password, expectedRole },
-        false, // unauthenticated
+        "/api/auth/staff/login",
+        { email, password },
+        false,
       );
       openSession(res);
     },
@@ -127,11 +125,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithOtp = useCallback(
-    async (contact: string, proof: string, expectedRole: PortalRole) => {
+    async (
+      email: string,
+      emailCode: string,
+      expectedRole: PortalRole,
+      password?: string,
+    ) => {
       setError(null);
       const res = await api.post<LoginResponse>(
-        "/api/auth/email-login",
-        { email: contact, emailCode: proof, expectedRole },
+        password === undefined ? "/api/auth/email-login" : "/api/auth/login",
+        { email, emailCode, expectedRole, password },
         false,
       );
       openSession(res);
@@ -185,7 +188,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       loading,
       error,
-      login,
+      staffLogin,
       loginWithOtp,
       registerPatient,
       logout,
@@ -195,7 +198,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       loading,
       error,
-      login,
+      staffLogin,
       loginWithOtp,
       registerPatient,
       logout,

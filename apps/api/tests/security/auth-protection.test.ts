@@ -43,9 +43,9 @@ describe("authentication protection (401 contract)", () => {
     expect(res.status).toBe(401);
   });
 
-  it("POST /api/auth/login with unknown credentials -> 401 (and touches only the test DB)", async () => {
+  it("POST /api/auth/staff/login with unknown credentials -> 401 (and touches only the test DB)", async () => {
     const res = await request(app)
-      .post("/api/auth/login")
+      .post("/api/auth/staff/login")
       .send({ email: "stage0.nonexistent@example.test", password: "WrongPassword123!" });
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe("INVALID_CREDENTIALS");

@@ -23,6 +23,32 @@ async function codeFor(email: string) {
   return localCodes.get(email)!;
 }
 const db = new PrismaClient();
+async function requestCode(email: string, purpose: "login" | "documents") {
+  // Advance the isolated fixture by one quota window between workflow steps.
+  await db.emailChallenge.updateMany({
+    data: {
+      issuedAt: new Date(Date.now() - 61000),
+      windowStart: new Date(Date.now() - 3601000),
+    },
+  });
+  const endpoint =
+    purpose === "login" ? "login/email-code" : "pending-documents/email-code";
+  await request(app)
+    .post("/api/auth/" + endpoint)
+    .send({ email })
+    .expect(202);
+  return localCodes.get(email)!;
+}
+async function loginProof(
+  credentials: { email: string; password: string },
+  expectedRole = "PHYSIOTHERAPIST",
+) {
+  return {
+    ...credentials,
+    expectedRole,
+    emailCode: await requestCode(credentials.email, "login"),
+  };
+}
 const run = randomUUID();
 const users: string[] = [];
 let serviceId: string,
@@ -280,8 +306,11 @@ describe("Patient home visit flow", () => {
     expect(file.encrypted.includes(Buffer.from("Sample certificate"))).toBe(
       false,
     );
-    const login = () => request(app).post("/api/auth/login").send(credentials);
-    await login().expect(403);
+    const login = async () =>
+      request(app)
+        .post("/api/auth/login")
+        .send(await loginProof(credentials));
+    expect((await login()).status).toBe(403);
     const review = (access: string, verificationStatus: string) =>
       request(app)
         .patch("/api/physiotherapists/" + profile.id + "/verification")
@@ -338,7 +367,7 @@ describe("Patient home visit flow", () => {
       .expect(409);
     await request(app)
       .post("/api/auth/login")
-      .send({ ...credentials, expectedRole: "PATIENT" })
+      .send(await loginProof(credentials, "PATIENT"))
       .expect(403)
       .expect(({ body }) => {
         expect(body.error.code).toBe("ROLE_MISMATCH");
@@ -346,7 +375,7 @@ describe("Patient home visit flow", () => {
       });
     const approved = await request(app)
       .post("/api/auth/login")
-      .send({ ...credentials, expectedRole: "PHYSIOTHERAPIST" })
+      .send(await loginProof(credentials, "PHYSIOTHERAPIST"))
       .expect(200);
     const myProfile = () =>
       request(app)
@@ -355,7 +384,7 @@ describe("Patient home visit flow", () => {
     await myProfile().expect(200);
     await review(admin.token, "REJECTED").expect(200);
     await myProfile().expect(403);
-    await login().expect(403);
+    expect((await login()).status).toBe(403);
     await request(app)
       .post("/api/auth/refresh")
       .send({ refreshToken: approved.body.refreshToken })
@@ -403,19 +432,28 @@ describe("Patient home visit flow", () => {
         .set("Authorization", auth(admin.token))
         .send({ verificationStatus: "VERIFIED", documentsChecked: true });
     await review().expect(400);
-    const upload = (password: string) =>
+    const upload = (password: string, emailCode: string) =>
       request(app)
         .post("/api/auth/pending-documents")
         .send({
           ...credentials,
           password,
+          emailCode,
           documents: { registration: { mime: "image/jpeg", data: "/9j/4AAQ" } },
         });
-    await upload("wrong").expect(401);
-    const result = await upload(credentials.password).expect(201);
+    const uploadCode = await requestCode(credentials.email, "documents");
+    await upload("wrong", uploadCode).expect(401);
+    const result = await upload(credentials.password, uploadCode).expect(201);
     expect(result.body).not.toHaveProperty("accessToken");
-    await upload(credentials.password).expect(409);
-    await request(app).post("/api/auth/login").send(credentials).expect(403);
+    await upload(credentials.password, uploadCode).expect(400);
+    await upload(
+      credentials.password,
+      await requestCode(credentials.email, "documents"),
+    ).expect(409);
+    await request(app)
+      .post("/api/auth/login")
+      .send(await loginProof(credentials))
+      .expect(403);
   });
   it("accepts a roll number and academic result for review, not for practice", async () => {
     const credentials = {
@@ -486,7 +524,10 @@ describe("Patient home visit flow", () => {
       ...doc,
     });
     await review().expect(400);
-    await request(app).post("/api/auth/login").send(credentials).expect(403);
+    await request(app)
+      .post("/api/auth/login")
+      .send(await loginProof(credentials))
+      .expect(403);
     const academic = await request(app)
       .post(path + "/academic-review")
       .set("Authorization", auth(admin.token))
@@ -501,7 +542,7 @@ describe("Patient home visit flow", () => {
     await review().expect(400);
     const denied = await request(app)
       .post("/api/auth/login")
-      .send(credentials)
+      .send(await loginProof(credentials))
       .expect(403);
     expect(denied.body.error.message).toContain("academic record is approved");
     expect(denied.body).not.toHaveProperty("accessToken");
@@ -514,21 +555,32 @@ describe("Patient home visit flow", () => {
       encryptedRollNumber: null,
       passingYear: 2023,
     });
-    const submit = (number?: string) =>
+    const uploadCode = await requestCode(credentials.email, "documents");
+    const submit = (number?: string, emailCode = uploadCode) =>
       request(app)
         .post("/api/auth/pending-documents")
         .send({
           ...credentials,
+          emailCode,
           licenseNumber: number,
           documents: { registration: doc },
         });
     await submit().expect(400);
     await submit(run + "-PRO").expect(201);
-    await submit(run + "-PRO").expect(409);
+    await submit(
+      run + "-PRO",
+      await requestCode(credentials.email, "documents"),
+    ).expect(409);
     expect((await docs().expect(200)).body.documents).toHaveLength(2);
-    await request(app).post("/api/auth/login").send(credentials).expect(403);
+    await request(app)
+      .post("/api/auth/login")
+      .send(await loginProof(credentials))
+      .expect(403);
     await review().expect(200);
-    await request(app).post("/api/auth/login").send(credentials).expect(200);
+    await request(app)
+      .post("/api/auth/login")
+      .send(await loginProof(credentials))
+      .expect(200);
   });
   it("reviews a roll-only application once without enabling practice or leaking the roll number", async () => {
     const credentials = {
@@ -642,7 +694,10 @@ describe("Patient home visit flow", () => {
     expect(queue.body.physiotherapists[0].academicRecord).not.toHaveProperty(
       "encryptedRollNumber",
     );
-    await request(app).post("/api/auth/login").send(credentials).expect(403);
+    await request(app)
+      .post("/api/auth/login")
+      .send(await loginProof(credentials))
+      .expect(403);
     await request(app)
       .patch(path + "/verification")
       .set("Authorization", auth(admin.token))
@@ -671,7 +726,7 @@ describe("Patient home visit flow", () => {
       request(app)
         .post("/api/auth/" + portal + "login")
         .send(credentials);
-    await login("").expect(401);
+    await login("").expect(400);
     const staff = await login("staff/").expect(200);
     const refresh = (portal: string, token: string) =>
       request(app)
@@ -967,11 +1022,11 @@ describe("Patient home visit flow", () => {
     const credentials = { email: run + "new@example.test", password };
     await request(app)
       .post("/api/auth/login")
-      .send({ ...credentials, expectedRole: "PHYSIOTHERAPIST" })
+      .send(await loginProof(credentials, "PHYSIOTHERAPIST"))
       .expect(403);
     const login = await request(app)
       .post("/api/auth/login")
-      .send({ ...credentials, expectedRole: "PATIENT" })
+      .send(await loginProof(credentials, "PATIENT"))
       .expect(200);
     const token = login.body.accessToken;
     const me = await request(app)

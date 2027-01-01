@@ -81,7 +81,6 @@ describe("Patient dashboard", () => {
       renderToStaticMarkup(
         <MemoryRouter initialEntries={[url]}>
           <SignIn
-            login={async () => {}}
             loginWithOtp={async () => {}}
             registerPatient={async () => {}}
             demo={demo}
@@ -89,7 +88,7 @@ describe("Patient dashboard", () => {
         </MemoryRouter>,
       );
     expect(render("/login?mode=register", false)).toContain("Confirm password");
-    expect(render("/login", false)).toContain("Use password");
+    expect(render("/login", false)).toContain("Password + OTP");
     expect(render("/login", false)).toContain("Email OTP");
     for (const role of ["patient", "physiotherapist"]) {
       const login = render("/login?role=" + role, false);
@@ -98,6 +97,8 @@ describe("Patient dashboard", () => {
       expect(login).toContain("Mobile OTP · Coming soon");
       expect(login).not.toContain('name="phone"');
       expect(login).not.toContain("Get test code");
+      expect(login).not.toContain("Use password");
+      expect(login).not.toContain('name="password"');
       const reset = render("/login?mode=recover&role=" + role, false);
       expect(reset).toContain("Reset password");
       expect(reset).toContain("Email address");
@@ -145,7 +146,9 @@ describe("Patient dashboard", () => {
     expect(application).toContain("Registration certificate");
     const missing = render("/login?role=physiotherapist&mode=documents", false);
     expect(missing).toContain("Registration certificate");
-    expect(missing).toContain("Submit for verification");
+    expect(missing).toContain("Send email code");
+    expect(missing).toContain('name="email"');
+    expect(missing).not.toContain('name="phone"');
     expect(missing).not.toContain("Confirm password");
     expect(application).not.toContain("Referral code");
     expect(physio).not.toContain("Create a physiotherapist account");

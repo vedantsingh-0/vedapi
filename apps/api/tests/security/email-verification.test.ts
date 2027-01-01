@@ -45,7 +45,7 @@ afterEach(async () => {
   await prisma.patient.deleteMany({ where: { email } });
   await prisma.user.deleteMany({ where: { email } });
 });
-it("requires a one-use code at signup and still supports password sign-in", async () => {
+it("requires a one-use code at signup and rejects password alone", async () => {
   const settings = await request(app)
     .get("/api/auth/signup-options")
     .expect(200);
@@ -73,7 +73,11 @@ it("requires a one-use code at signup and still supports password sign-in", asyn
   ).toBe(0);
   await post("email-code", { email }).expect(400);
   await post("register", { ...body, emailCode }).expect(400);
-  await post("login", { email: email.toUpperCase(), password }).expect(200);
+  await post("login", {
+    email: email.toUpperCase(),
+    password,
+    expectedRole: "PATIENT",
+  }).expect(400);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 it("limits guesses and refuses expired codes", async () => {
@@ -104,7 +108,13 @@ it("does not approve a practitioner when their email is verified", async () => {
   }).expect(201);
   expect(result.body.user.accountStatus).toBe("PENDING_VERIFICATION");
   expect(result.body.accessToken).toBeUndefined();
-  await post("login", { email, password }).expect(403);
+  await advanceCooldown();
+  const login = await sendLoginCode();
+  await post("login", {
+    ...login,
+    password,
+    expectedRole: "PHYSIOTHERAPIST",
+  }).expect(403);
 });
 it("does not activate a code following failed delivery", async () => {
   vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
@@ -137,8 +147,11 @@ it("separates email signup and recovery, and accepts a reset code only once", as
   };
   await post("recovery/reset", reset).expect(200);
   await post("recovery/reset", reset).expect(400);
-  await post("login", { email, password }).expect(401);
-  await post("login", { email, password: next }).expect(200);
+  await advanceCooldown();
+  const login = await sendLoginCode();
+  await post("login", { ...login, password }).expect(401);
+  await post("login", { ...login, password: next }).expect(200);
+  await post("login", { ...login, password: next }).expect(400);
 });
 
 it("does not disclose an unknown account or allow staff and legacy contacts to reset", async () => {
@@ -157,7 +170,7 @@ it("does not disclose an unknown account or allow staff and legacy contacts to r
       passwordHash: await hashPassword(password),
     },
   });
-  await post("login", { email, password }).expect(200);
+  await post("login", { email, password, expectedRole: "PATIENT" }).expect(400);
   expect((await post("recovery/reset", reset).expect(400)).body).toEqual(
     missing.body,
   );
@@ -227,7 +240,7 @@ it("accepts a fresh sign-in code only once, even with concurrent requests", asyn
     .set("Authorization", "Bearer " + session.body.accessToken)
     .expect(200);
   await post("email-login", login).expect(400);
-  await post("login", { email, password }).expect(200);
+  await post("login", { email, password, expectedRole: "PATIENT" }).expect(400);
   await advanceCooldown();
   await post("recovery/email-code", { email }).expect(202);
   const reset = mail.match(/\b\d{6}\b/)![0];
@@ -270,7 +283,7 @@ it("does not leak registered addresses, create accounts or grant staff or legacy
   expect((await post("email-login", login).expect(401)).body).toEqual(
     missing.body,
   );
-  await post("login", { email, password }).expect(200);
+  await post("login", { email, password, expectedRole: "PATIENT" }).expect(400);
   await prisma.user.update({
     where: { email },
     data: { role: "RECEPTIONIST", emailVerified: new Date() },
@@ -279,6 +292,7 @@ it("does not leak registered addresses, create accounts or grant staff or legacy
     missing.body,
   );
   await post("staff/login", { email, password }).expect(200);
+  await post("login", { ...login, password }).expect(401);
   await advanceCooldown();
   await sendLoginCode();
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -348,4 +362,99 @@ it("requires approval for a physiotherapist even with a verified email and corre
     data: { accountStatus: "SUSPENDED" },
   });
   await post("email-login", newLogin).expect(403);
+});
+
+it("verifies an old email only with the original password and a fresh code", async () => {
+  const { hashPassword } =
+    await import("../../src/modules/auth/utils/password.js");
+  const user = await prisma.user.create({
+    data: {
+      name: body.name,
+      email,
+      role: "PATIENT",
+      accountStatus: "ACTIVE",
+      passwordHash: await hashPassword(password),
+      patient: { create: { firstName: "Legacy", lastName: "Patient", email } },
+    },
+  });
+  const proof = await sendLoginCode();
+  await post("email-login", proof).expect(401);
+  await post("login", { ...proof, password: "incorrect" }).expect(401);
+  expect(
+    (await prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
+      .emailVerified,
+  ).toBeNull();
+  await post("login", { ...proof, password }).expect(200);
+  expect(
+    (await prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
+      .emailVerified,
+  ).toBeInstanceOf(Date);
+  await post("email-login", proof).expect(400);
+  await advanceCooldown();
+  await post("email-login", await sendLoginCode()).expect(200);
+});
+
+it("does not accept a login code as a document submission code", async () => {
+  const proof = await sendLoginCode();
+  await post("pending-documents", {
+    email,
+    password,
+    emailCode: proof.emailCode,
+    documents: { registration: { mime: "image/jpeg", data: "/9j/4AAQ" } },
+  }).expect(400);
+  await post("pending-documents", {
+    email,
+    password,
+    documents: { registration: { mime: "image/jpeg", data: "/9j/4AAQ" } },
+  }).expect(400);
+});
+
+it("limits a Gmail inbox to five requests across purposes in one hour", async () => {
+  email = randomUUID() + "@gmail.com";
+  for (const path of [
+    "email-code",
+    "login/email-code",
+    "recovery/email-code",
+    "pending-documents/email-code",
+    "login/email-code",
+  ]) {
+    await post(path, { email: " " + email.toUpperCase() + " " }).expect(202);
+    await advanceCooldown();
+  }
+  const denied = await post("recovery/email-code", { email }).expect(400);
+  expect(denied.body.error.code).toBe("SEND_LIMIT");
+  expect(fetch).toHaveBeenCalledTimes(5);
+});
+
+it("cannot sign in through a password fallback when delivery is unavailable", async () => {
+  for (const key of [
+    "VEDAPI_EMAIL_FROM",
+    "RESEND_API_KEY",
+    "VEDAPI_EMAIL_OTP_SECRET",
+  ])
+    vi.stubEnv(key, "");
+  const settings = await request(app)
+    .get("/api/auth/signup-options")
+    .expect(200);
+  expect(settings.body).toEqual({ emailVerification: false });
+  await post("login", { email, password, expectedRole: "PATIENT" }).expect(400);
+  await post("login", {
+    email,
+    password,
+    emailCode: "123456",
+    expectedRole: "PATIENT",
+  }).expect(503);
+  await post("login/email-code", { email }).expect(503);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("does not renew a public session after the email is no longer verified", async () => {
+  const account = await post("register", {
+    ...body,
+    emailCode: await send(),
+  }).expect(201);
+  await prisma.user.update({ where: { email }, data: { emailVerified: null } });
+  await post("refresh", { refreshToken: account.body.refreshToken }).expect(
+    401,
+  );
 });
