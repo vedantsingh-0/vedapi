@@ -3,30 +3,17 @@ import {
   emailAddress,
   contactFields,
   hasContact,
-  mobile,
   passwordInput,
 } from "./contact.js";
 import { z } from "zod";
 
 const newPassword = passwordInput.refine((value) => value.length >= 8);
 const proofFields = {
-  ...contactFields,
-  emailCode: z
-    .string()
-    .regex(/^\d{6}$/)
-    .optional(),
-  firebaseIdToken: z.string().min(1).max(8192).optional(),
+  email: emailAddress,
+  emailCode: z.string().regex(/^\d{6}$/),
 };
 export const resetSchema = z.object({
-  body: z
-    .object({ ...proofFields, password: newPassword })
-    .strict()
-    .refine(hasContact)
-    .refine((body) =>
-      body.phone
-        ? !!body.firebaseIdToken && !body.emailCode
-        : !!body.emailCode && !body.firebaseIdToken,
-    ),
+  body: z.object({ ...proofFields, password: newPassword }).strict(),
 });
 export type ResetInput = z.infer<typeof resetSchema.shape.body>;
 
@@ -73,10 +60,6 @@ export const registerSchema = z.object({
         .optional(),
     })
     .strict()
-    .refine(hasContact, {
-      message: "Choose either a mobile number or an email address.",
-    })
-    .refine((body) => (body.phone ? !body.emailCode : !body.firebaseIdToken))
     .refine(
       (body) =>
         body.role === "PHYSIOTHERAPIST"
@@ -100,16 +83,6 @@ export const emailLoginSchema = z.object({
     .strict(),
 });
 export type EmailLoginInput = z.infer<typeof emailLoginSchema.shape.body>;
-
-export const phoneLoginSchema = z.object({
-  body: z
-    .object({
-      phone: mobile,
-      firebaseIdToken: z.string().min(1).max(8192),
-      expectedRole: portalRole,
-    })
-    .strict(),
-});
 
 export const loginSchema = z.object({
   body: z
@@ -136,6 +109,5 @@ export const logoutSchema = z.object({
 
 export type RegisterInput = z.infer<typeof registerSchema.shape.body>;
 export type LoginInput = z.infer<typeof loginSchema.shape.body>;
-export type PhoneLoginInput = z.infer<typeof phoneLoginSchema.shape.body>;
 export type RefreshInput = z.infer<typeof refreshSchema.shape.body>;
 export type LogoutInput = z.infer<typeof logoutSchema.shape.body>;

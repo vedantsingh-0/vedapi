@@ -20,8 +20,8 @@ export interface AuthState {
     name: string,
     contact: string,
     password: string,
-    referralCode?: string,
-    code?: string,
+    referralCode: string | undefined,
+    code: string,
   ) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;

@@ -3,7 +3,6 @@ import {
   sealAcademicRoll,
 } from "../../physiotherapist/documents.js";
 import type { User, Prisma } from "@prisma/client";
-import { checkPhone, consumePhone } from "./firebase.js";
 import { checkCode, consumeCode } from "./verification.js";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../../db.js";
@@ -21,7 +20,6 @@ import { ApiError } from "../../../common/errors/api-error.js";
 import type {
   RegisterInput,
   LoginInput,
-  PhoneLoginInput,
   EmailLoginInput,
 } from "../schemas/auth.js";
 
@@ -71,30 +69,16 @@ export async function register(
   userAgent?: string,
   ipAddress?: string,
 ): Promise<{ user: UserWithProfile; tokens: AuthTokens | null }> {
-  const { name, email, phone, password, role: inputRole, clinicId } = input;
+  const { name, email, password, role: inputRole, clinicId } = input;
   const role = inputRole as string;
 
-  const proof = phone
-    ? await checkPhone(phone, input.firebaseIdToken)
-    : await checkCode(email!, input.emailCode);
-  const existingUser =
-    email &&
-    (await prisma.user.findFirst({
-      where: { email: { equals: email, mode: "insensitive" } },
-      select: { id: true },
-    }));
+  const proof = await checkCode(email, input.emailCode);
+  const existingUser = await prisma.user.findFirst({
+    where: { email: { equals: email, mode: "insensitive" } },
+    select: { id: true },
+  });
   if (existingUser) {
     throw ApiError.conflict("EMAIL_EXISTS", "Email already registered");
-  }
-
-  if (phone) {
-    const existingPhone = await prisma.user.findUnique({ where: { phone } });
-    if (existingPhone) {
-      throw ApiError.conflict(
-        "PHONE_EXISTS",
-        "Phone number already registered",
-      );
-    }
   }
 
   if (role === "CLINIC_ADMIN") {
@@ -149,15 +133,12 @@ export async function register(
   const profileId = "c" + randomUUID().replace(/-/g, "");
   // Create the account, profile, and referral together or not at all.
   const user = await prisma.$transaction(async (tx) => {
-    if ("expiresAt" in proof) await consumePhone(tx, proof);
-    else await consumeCode(tx, proof);
+    await consumeCode(tx, proof);
     return tx.user.create({
       data: {
-        emailVerified: email ? new Date() : null,
-        phoneVerified: phone ? new Date() : null,
+        emailVerified: new Date(),
         name,
         email,
-        phone,
         passwordHash,
         role: inputRole,
         clinicId,
@@ -171,7 +152,6 @@ export async function register(
                   firstName: name.split(" ")[0],
                   lastName: name.split(" ").slice(1).join(" ") || name,
                   email,
-                  phone,
                   referredById,
                 },
               }
@@ -270,32 +250,19 @@ export async function login(
 const unavailableOtpLogin = () =>
   ApiError.unauthorized(
     "OTP_LOGIN_UNAVAILABLE",
-    "Use a verified email or mobile number on your account, or sign in with your password.",
+    "Use a verified email on your account, or sign in with your password.",
   );
 
-type LoginProof =
-  | Awaited<ReturnType<typeof checkPhone>>
-  | Awaited<ReturnType<typeof checkCode>>;
+type LoginProof = Awaited<ReturnType<typeof checkCode>>;
 
 export async function otpLogin(
-  input: PhoneLoginInput | EmailLoginInput,
+  input: EmailLoginInput,
   userAgent?: string,
   ipAddress?: string,
 ) {
-  // Validate possession before looking up the account. A callback number or
-  // an unverified legacy email must never become a credential automatically.
-  const proof =
-    "phone" in input
-      ? await checkPhone(input.phone, input.firebaseIdToken)
-      : await checkCode(input.email, input.emailCode, "login");
-  const user = await findAccount(
-    "phone" in input ? { phone: input.phone } : { email: input.email },
-  );
-  if (
-    !user ||
-    !portalMatches(user.role, false) ||
-    ("email" in input && !user.emailVerified)
-  )
+  const proof = await checkCode(input.email, input.emailCode, "login");
+  const user = await findAccount({ email: input.email });
+  if (!user || !portalMatches(user.role, false) || !user.emailVerified)
     throw unavailableOtpLogin();
   return finishLogin(user, input.expectedRole, userAgent, ipAddress, proof);
 }
@@ -356,9 +323,8 @@ async function finishLogin(
   const tokens = await prisma.$transaction(async (tx) => {
     if (proof) {
       // Claim the proof and issue the session atomically. Recheck eligibility
-      // so a concurrent suspension, password reset or phone change cannot win a race.
-      if ("proofKey" in proof) await consumePhone(tx, proof);
-      else await consumeCode(tx, proof);
+      // so a concurrent suspension, password reset or email change cannot win a race.
+      await consumeCode(tx, proof);
       const current = await tx.user.updateMany({
         where: {
           id: user.id,
@@ -366,9 +332,8 @@ async function finishLogin(
           clinicId: user.clinicId,
           role: user.role,
           accountStatus: "ACTIVE",
-          ...("proofKey" in proof
-            ? { phone: user.phone, phoneVerified: { not: null } }
-            : { email: user.email, emailVerified: { not: null } }),
+          email: user.email,
+          emailVerified: { not: null },
           ...(user.role === "PATIENT"
             ? { patient: { isActive: true } }
             : {

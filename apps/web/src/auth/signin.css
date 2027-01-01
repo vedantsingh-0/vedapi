@@ -387,7 +387,11 @@
   font-weight: 650;
   min-height: 2.4rem;
 }
-.vd-contact-row button:hover {
+.vd-contact-row button:disabled {
+  color: #536761;
+  cursor: not-allowed;
+}
+.vd-contact-row button:enabled:hover {
   text-decoration: underline;
 }
 .vd-box .primary:disabled {

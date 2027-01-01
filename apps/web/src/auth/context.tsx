@@ -130,10 +130,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (contact: string, proof: string, expectedRole: PortalRole) => {
       setError(null);
       const res = await api.post<LoginResponse>(
-        contact.includes("@")
-          ? "/api/auth/email-login"
-          : "/api/auth/phone-login",
-        { ...identity(contact, proof), expectedRole },
+        "/api/auth/email-login",
+        { email: contact, emailCode: proof, expectedRole },
         false,
       );
       openSession(res);
@@ -146,14 +144,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       name: string,
       contact: string,
       password: string,
-      referralCode?: string,
-      code?: string,
+      referralCode: string | undefined,
+      code: string,
     ) => {
       const result = await api.post<LoginResponse>(
         "/api/auth/register",
         {
           name,
-          ...identity(contact, code),
+          email: contact,
+          emailCode: code,
           password,
           role: "PATIENT",
           referralCode,

@@ -1,5 +1,4 @@
 import { ApiError } from "../../../common/errors/api-error.js";
-import { firebaseConfig } from "./firebase.js";
 
 function emailEnabled() {
   const env = process.env;
@@ -21,11 +20,9 @@ function emailEnabled() {
 }
 
 export function signupOptions() {
-  const firebase = firebaseConfig();
   return {
-    phoneVerification: !!firebase,
+    phoneVerification: false,
     emailVerification: emailEnabled(),
-    firebase,
   };
 }
 

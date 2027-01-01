@@ -12,7 +12,6 @@ import {
   Stethoscope,
   Gift,
 } from "lucide-react";
-import type { PhoneConfig, startPhone } from "./firebasePhone";
 import { identity } from "./identity";
 import { documents } from "./documentFiles";
 import { DocumentFields } from "./Documents";
@@ -21,12 +20,7 @@ import "@/visits/vedapi.css";
 import "./signin.css";
 import { dashboardFor, signInRole, type PortalRole } from "./roles";
 
-type SignupOptions = {
-  phoneVerification: boolean;
-  emailVerification: boolean;
-  firebase: PhoneConfig | null;
-};
-type PhoneChallenge = Awaited<ReturnType<typeof startPhone>>;
+type SignupOptions = { emailVerification: boolean };
 type Props = {
   loginWithOtp: (
     contact: string,
@@ -42,8 +36,8 @@ type Props = {
     name: string,
     contact: string,
     password: string,
-    referralCode?: string,
-    code?: string,
+    referralCode: string | undefined,
+    code: string,
   ) => Promise<void>;
   demo?: boolean;
   from?: string;
@@ -83,22 +77,15 @@ export function SignIn({
   const [academic, setAcademic] = useState(false);
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
-  const [byEmail, setByEmail] = useState(demo);
+  const [useMobile, setUseMobile] = useState(false);
   const [options, setOptions] = useState<SignupOptions | null>(null);
   const [preferPassword, setPreferPassword] = useState(false);
   const signingIn = !demo && !verifying && !uploading;
-  const available = byEmail
-    ? options?.emailVerification
-    : options?.phoneVerification && !!options.firebase;
-  const canUseOtp = signingIn && !!available;
-  const otpLogin = canUseOtp && !preferPassword;
+  const available = options?.emailVerification;
+  const otpLogin = signingIn && !preferPassword && available !== false;
   const needsCode = verifying || otpLogin;
-  const realSms = options?.firebase?.mode === "pilot";
-  const sendLabel = byEmail
-    ? "Send email code"
-    : realSms
-      ? "Send SMS code"
-      : "Get test code";
+  const byEmail = needsCode || !useMobile;
+  const sendLabel = "Send email code";
   const channel = byEmail ? "email" : "phone";
   const target = byEmail ? contact.trim().toLowerCase() : contact.trim();
   useEffect(() => {
@@ -111,12 +98,14 @@ export function SignIn({
         if (current) setOptions(result);
       })
       .catch(() => {
-        if (current)
+        if (current) {
+          if (!verifying) setPreferPassword(true);
           setError(
             verifying
               ? "Could not check verification options. Refresh this page to try again."
               : "Could not check OTP availability. Use your password or refresh to try again.",
           );
+        }
       });
     return () => {
       current = false;
@@ -129,8 +118,6 @@ export function SignIn({
   const [error, setError] = useState(sessionError ?? "");
   const [submitted, setSubmitted] = useState(false);
   const [sentTo, setSentTo] = useState("");
-  const challenge = useRef<PhoneChallenge | null>(null);
-  const captcha = useRef<HTMLDivElement>(null);
   const generation = useRef({ value: 0 });
   const [code, setCode] = useState("");
   const [resendAt, setResendAt] = useState(0);
@@ -141,14 +128,12 @@ export function SignIn({
     const attempt = generation.current;
     return () => {
       attempt.value++;
-      challenge.current?.dispose();
-      challenge.current = null;
     };
   }, [contact, byEmail, registering, recovering, role, uploading, otpLogin]);
   const codeInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (otpLogin && sentTo && !busy) codeInput.current?.focus();
-  }, [otpLogin, sentTo, busy]);
+    if (needsCode && sentTo && !busy) codeInput.current?.focus();
+  }, [needsCode, sentTo, busy]);
   useEffect(() => {
     if (!resendAt) return;
     const timer = setTimeout(
@@ -159,63 +144,19 @@ export function SignIn({
   }, [resendAt]);
   async function send() {
     const current = generation.current.value;
-    if (byEmail)
-      await api.post(
-        otpLogin
-          ? "/api/auth/login/email-code"
-          : recovering
-            ? "/api/auth/recovery/email-code"
-            : "/api/auth/email-code",
-        { email: target },
-        false,
-      );
-    else {
-      if (!options?.firebase || !captcha.current)
-        throw new Error("Mobile verification unavailable");
-      const { startPhone } = await import("./firebasePhone");
-      const next = await startPhone(options.firebase, target, captcha.current);
-      if (current !== generation.current.value) {
-        next.dispose();
-        return;
-      }
-      challenge.current?.dispose();
-      challenge.current = next;
-    }
+    await api.post(
+      otpLogin
+        ? "/api/auth/login/email-code"
+        : recovering
+          ? "/api/auth/recovery/email-code"
+          : "/api/auth/email-code",
+      { email: target },
+      false,
+    );
     if (generation.current.value !== current) return;
     setSentTo(target);
     setCode("");
     setResendAt(Date.now() + 60000);
-  }
-  function verificationError(e: unknown) {
-    if (e instanceof ApiError) {
-      if (e.code === "INVALID_PHONE_PROOF") {
-        setCode("");
-        setSentTo("");
-        challenge.current?.dispose();
-        challenge.current = null;
-      }
-      return e.message;
-    }
-    if (e && typeof e === "object" && "code" in e) {
-      switch (e.code) {
-        case "auth/invalid-verification-code":
-          return "That code is incorrect. Check it and try again.";
-        case "auth/code-expired":
-        case "auth/session-expired":
-          challenge.current?.dispose();
-          challenge.current = null;
-          setSentTo("");
-          setCode("");
-          return "This code expired. Request a new one.";
-        case "auth/too-many-requests":
-        case "auth/quota-exceeded":
-          return "Too many requests. Please try again later.";
-        case "auth/unauthorized-domain":
-        case "auth/operation-not-allowed":
-          return "Phone verification isn’t enabled for this site. Contact Vedapi.";
-      }
-    }
-    return "Could not verify this number. Check your connection or request another code.";
   }
   async function resend() {
     setBusy(true);
@@ -223,7 +164,11 @@ export function SignIn({
     try {
       await send();
     } catch (e) {
-      setError(verificationError(e));
+      setError(
+        e instanceof ApiError
+          ? e.message
+          : "Unable to send the email code. Please try again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -236,7 +181,7 @@ export function SignIn({
         : sendLabel
       : verifying
         ? sentTo
-          ? (byEmail ? "Verify email and " : "Verify mobile and ") +
+          ? "Verify email and " +
             (recovering
               ? "reset password"
               : applying
@@ -251,7 +196,7 @@ export function SignIn({
     if (next === role && !verifying && !uploading) return;
     setParams({ role: next.toLowerCase() }, { replace: true });
     setContact("");
-    setByEmail(false);
+    setUseMobile(false);
     setPreferPassword(false);
     setPassword("");
     setConfirm("");
@@ -271,6 +216,7 @@ export function SignIn({
       },
     );
     setResetDone(false);
+    setUseMobile(false);
     setPreferPassword(false);
     setAcademic(false);
     setSubmitted(false);
@@ -302,17 +248,14 @@ export function SignIn({
         return;
       }
       if (otpLogin) {
-        const proof = byEmail ? code : await challenge.current!.confirm(code);
-        await loginWithOtp(target, proof, role);
+        await loginWithOtp(target, code, role);
       } else if (recovering) {
-        const proof = byEmail ? code : await challenge.current!.confirm(code);
         await api.post(
           "/api/auth/recovery/reset",
-          { ...identity(target, proof), password },
+          { email: target, emailCode: code, password },
           false,
         );
-        challenge.current?.dispose();
-        challenge.current = null;
+
         setCode("");
         setSentTo("");
         setPassword("");
@@ -363,12 +306,13 @@ export function SignIn({
           return;
         }
         const attachments = await documents(data, academic);
-        const proof = byEmail ? code : await challenge.current!.confirm(code);
+
         const result = await api.post<{ user: { accountStatus: string } }>(
           "/api/auth/register",
           {
             role: "PHYSIOTHERAPIST",
-            ...identity(target, proof),
+            email: target,
+            emailCode: code,
             name: name.trim(),
             password,
             professional: {
@@ -384,8 +328,7 @@ export function SignIn({
           );
           return;
         }
-        challenge.current?.dispose();
-        challenge.current = null;
+
         setCode("");
         setPassword("");
         setConfirm("");
@@ -397,16 +340,14 @@ export function SignIn({
           target,
           password,
           referral.trim() || undefined,
-          byEmail ? code : await challenge.current!.confirm(code),
+          code,
         );
       else await login(target, password, role);
     } catch (err) {
       setError(
-        needsCode && !byEmail
-          ? verificationError(err)
-          : err instanceof ApiError
-            ? err.message
-            : "Unable to connect to Vedapi. Check your connection and try again.",
+        err instanceof ApiError
+          ? err.message
+          : "Unable to connect to Vedapi. Check your connection and try again.",
       );
     } finally {
       setBusy(false);
@@ -455,7 +396,7 @@ export function SignIn({
           </h1>
           <p>
             {recovering
-              ? "Use the verified mobile number or email on your account. Resetting signs you out on all devices."
+              ? "Use the verified email address on your account. Resetting signs you out on all devices."
               : uploading
                 ? "Use the mobile number or email and password from your pending application. This does not sign you in."
                 : applying
@@ -486,20 +427,22 @@ export function SignIn({
               </button>
             </div>
           )}
-          {canUseOtp && (
+          {signingIn && (
             <div className="vd-method" role="group" aria-label="Sign-in method">
               <button
                 type="button"
                 aria-pressed={otpLogin}
-                disabled={busy}
+                disabled={busy || available === false}
                 onClick={() => {
+                  if (useMobile) setContact("");
+                  setUseMobile(false);
                   setPreferPassword(false);
                   setPassword("");
                   setReveal(false);
                   setError("");
                 }}
               >
-                Sign in with OTP
+                Email OTP
               </button>
               <button
                 type="button"
@@ -602,21 +545,30 @@ export function SignIn({
                     <label htmlFor={channel}>
                       {byEmail ? "Email address" : "Mobile number"}
                     </label>
-                    {!demo && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setByEmail(!byEmail);
-                          setPreferPassword(false);
-                          setContact("");
-                          setPassword("");
-                          setConfirm("");
-                          setReveal(false);
-                          setError("");
-                        }}
-                      >
-                        {byEmail ? "Use mobile" : "Use email instead"}
+                    {needsCode ? (
+                      <button type="button" disabled>
+                        Mobile OTP · Coming soon
                       </button>
+                    ) : (
+                      !demo && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUseMobile(!useMobile);
+                            setContact("");
+                            setPassword("");
+                            setConfirm("");
+                            setReveal(false);
+                            setError("");
+                          }}
+                        >
+                          {byEmail
+                            ? signingIn
+                              ? "Use mobile + password"
+                              : "Use mobile"
+                            : "Use email instead"}
+                        </button>
+                      )
                     )}
                   </div>
                   <span className="vd-input">
@@ -627,13 +579,7 @@ export function SignIn({
                       name={channel}
                       type={byEmail ? "email" : "tel"}
                       inputMode={byEmail ? "email" : "tel"}
-                      autoComplete={
-                        registering || otpLogin
-                          ? byEmail
-                            ? "email"
-                            : "tel"
-                          : "username"
-                      }
+                      autoComplete={needsCode ? "email" : "username"}
                       pattern={
                         byEmail
                           ? undefined
@@ -659,33 +605,11 @@ export function SignIn({
                       onChange={(e) => setContact(e.target.value)}
                     />
                   </span>
-                  {needsCode && !byEmail && options?.firebase && (
-                    <>
-                      <p className="vd-field-help">
-                        {realSms ? (
-                          "By requesting a code, you agree that Google may process and store your mobile number for verification and fraud prevention. SMS rates may apply."
-                        ) : (
-                          <>
-                            {options.firebase.mode === "emulator"
-                              ? "Local test only. Enter a sample Indian number. Get the code from the Firebase terminal."
-                              : otpLogin
-                                ? "Use a verified Firebase test number on your account and its preset code."
-                                : "Testing only. Use a Firebase test number and the code provided by your administrator."}{" "}
-                            No SMS will be sent.
-                          </>
-                        )}
-                      </p>
-                      <div ref={captcha} />
-                    </>
-                  )}
-                  {verifying && options && !available && (
+                  {(verifying || signingIn) && options && !available && (
                     <p role="status" className="vd-field-help">
-                      {options.phoneVerification || options.emailVerification
-                        ? (byEmail ? "Email" : "SMS") +
-                          " verification is unavailable. Choose the other option."
-                        : recovering
-                          ? "Recovery is unavailable here. Contact Vedapi for help."
-                          : "New signups are paused until verification is connected. Existing users can sign in."}
+                      {signingIn
+                        ? "Email OTP is unavailable. Use your password to sign in."
+                        : "Email verification is unavailable. Contact Vedapi for help."}
                     </p>
                   )}
                 </div>
@@ -694,8 +618,7 @@ export function SignIn({
                     <label htmlFor={channel + "Code"}>
                       {otpLogin
                         ? "One-time code (OTP)"
-                        : (byEmail ? "Email" : realSms ? "SMS" : "Test") +
-                          " verification code"}
+                        : "Email verification code"}
                       <span className="vd-input">
                         <input
                           id={channel + "Code"}
@@ -714,13 +637,8 @@ export function SignIn({
                       </span>
                     </label>
                     <p role="status">
-                      {byEmail
-                        ? "Check your email at " +
-                          sentTo +
-                          " for the code. It expires in 10 minutes."
-                        : realSms
-                          ? "Enter the code sent by SMS to " + sentTo + "."
-                          : "Enter the test code for " + sentTo + "."}
+                      Check your email at {sentTo} for the code. It expires in
+                      10 minutes.
                     </p>
                     <button
                       type="button"
@@ -828,7 +746,7 @@ export function SignIn({
               )}
             </form>
           )}
-          {signingIn && !otpLogin && (
+          {signingIn && (
             <p className="vd-switch">
               <button
                 type="button"
@@ -837,6 +755,8 @@ export function SignIn({
                   setPassword("");
                   setReveal(false);
                   setError("");
+                  if (useMobile) setContact("");
+                  setUseMobile(false);
                   setParams({ role: role.toLowerCase(), mode: "recover" });
                 }}
               >

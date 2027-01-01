@@ -1,10 +1,9 @@
 import { addMissingDocuments } from "../../physiotherapist/documents.js";
-import { checkPhoneEligibility } from "../services/firebase.js";
 import { resetPassword } from "../services/recovery.js";
 import { resetSchema } from "../schemas/auth.js";
 import { sendCode } from "../services/verification.js";
 import { signupOptions } from "../services/delivery.js";
-import { emailAddress, mobile } from "../schemas/contact.js";
+import { emailAddress } from "../schemas/contact.js";
 import { limitAttempts, limitSignup } from "../middleware/limits.js";
 import { z } from "zod";
 import { Router } from "express";
@@ -22,7 +21,6 @@ import { authenticate } from "../middleware/auth.js";
 import {
   registerSchema,
   loginSchema,
-  phoneLoginSchema,
   emailLoginSchema,
   refreshSchema,
   logoutSchema,
@@ -75,12 +73,6 @@ router.post("/email-code", limitSignup, (req, res, next) => {
     )
     .catch(next);
 });
-// This preflight does not send messages. The same check runs again at registration.
-router.post(["/phone-check", "/phone-test"], limitSignup, (req, res) => {
-  const { phone } = z.object({ phone: mobile }).strict().parse(req.body);
-  checkPhoneEligibility(phone);
-  res.json({ eligible: true });
-});
 router.post(
   "/register",
   validate(registerSchema),
@@ -102,12 +94,6 @@ router.post(
 );
 router.post("/staff/refresh", validate(refreshSchema), refreshController);
 router.post("/login", validate(loginSchema), limitAttempts, loginController);
-router.post(
-  "/phone-login",
-  validate(phoneLoginSchema),
-  limitAttempts,
-  otpLoginController,
-);
 router.post(
   "/email-login",
   validate(emailLoginSchema),

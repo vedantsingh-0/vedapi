@@ -1,6 +1,6 @@
 # Vedapi staging — test accounts only
 
-For mobile-first signup, follow [Verified signup](VERIFIED_SIGNUP.md) before switching revisions. Without a delivery provider, existing users can sign in but new signups are paused.
+For email-only signup, follow [Verified signup](VERIFIED_SIGNUP.md) before switching revisions. Without a delivery provider, only existing password logins work. Signup, email OTP and password recovery are paused.
 
 The demo site is independent and uses in-memory fixtures. This branch serves the real React app and Express API on one Railway service. Use a dedicated staging database with fictional records only. Do not run scripts/vedapi-local.sh or local-therapist.mjs on Railway or Supabase.
 

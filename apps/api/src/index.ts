@@ -27,44 +27,18 @@ const app = express();
 const staging = process.env.VEDAPI_STAGING === "true";
 const channels = signupOptions();
 if (
-  (!channels.emailVerification || !channels.phoneVerification) &&
+  !channels.emailVerification &&
   process.env.NODE_ENV === "production" &&
   !staging
 )
-  throw new Error(
-    "Both signup verification channels must be configured outside staging.",
-  );
-const emulator = channels.firebase?.mode === "emulator";
-const hostedPhoneAuth =
-  channels.firebase?.mode === "test" || channels.firebase?.mode === "pilot";
+  throw new Error("Email verification must be configured outside staging.");
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
-        ...(hostedPhoneAuth
-          ? {
-              scriptSrc: [
-                "'self'",
-                "https://www.google.com/recaptcha/",
-                "https://www.gstatic.com/recaptcha/",
-              ],
-              frameSrc: [
-                "https://www.google.com/recaptcha/",
-                "https://recaptcha.google.com/recaptcha/",
-                "https://" + channels.firebase?.authDomain,
-              ],
-            }
-          : {}),
         connectSrc: [
-          ...(hostedPhoneAuth
-            ? [
-                "https://identitytoolkit.googleapis.com",
-                "https://securetoken.googleapis.com",
-                "https://www.google.com/recaptcha/",
-              ]
-            : []),
           "'self'",
           "https://api.bigdatacloud.net/data/reverse-geocode-client",
         ],
@@ -123,8 +97,16 @@ app.use((_req, res) => {
 
 app.use(errorHandler);
 
-app.listen({ port: PORT, ...(emulator ? { host: "127.0.0.1" } : {}) }, () => {
-  console.log(`API server running on http://localhost:${PORT}`);
-});
+app.listen(
+  {
+    port: PORT,
+    ...(process.env.NODE_ENV !== "production" && !staging
+      ? { host: "127.0.0.1" }
+      : {}),
+  },
+  () => {
+    console.log(`API server running on http://localhost:${PORT}`);
+  },
+);
 
 export default app;

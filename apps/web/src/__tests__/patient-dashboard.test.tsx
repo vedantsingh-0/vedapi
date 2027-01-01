@@ -89,14 +89,19 @@ describe("Patient dashboard", () => {
         </MemoryRouter>,
       );
     expect(render("/login?mode=register", false)).toContain("Confirm password");
-    expect(render("/login", false)).toContain("current-password");
+    expect(render("/login", false)).toContain("Use password");
+    expect(render("/login", false)).toContain("Email OTP");
     for (const role of ["patient", "physiotherapist"]) {
       const login = render("/login?role=" + role, false);
       expect(login).toContain("Forgot password?");
+      expect(login).toContain("Send email code");
+      expect(login).toContain("Mobile OTP · Coming soon");
+      expect(login).not.toContain('name="phone"');
+      expect(login).not.toContain("Get test code");
       const reset = render("/login?mode=recover&role=" + role, false);
       expect(reset).toContain("Reset password");
-      expect(reset).toContain("Mobile number");
-      expect(reset).toContain("Use email instead");
+      expect(reset).toContain("Email address");
+      expect(reset).toContain("Mobile OTP · Coming soon");
       expect(reset).not.toContain("Full name");
       expect(reset).not.toContain("Professional registration number");
       expect(reset).not.toContain('name="password"');
@@ -121,10 +126,10 @@ describe("Patient dashboard", () => {
       "/login?mode=register&role=physiotherapist",
       false,
     );
-    expect(application).toContain("Get test code");
-    expect(application).toContain("Use email instead");
-    expect(application).toContain("Mobile number");
-    expect(application).not.toContain('name="email"');
+    expect(application).toContain("Send email code");
+    expect(application).toContain("Mobile OTP · Coming soon");
+    expect(application).not.toContain("Mobile number");
+    expect(application).toContain('name="email"');
     expect(application).toContain("Professional registration number");
     expect(application).toContain("optional to apply");
     const academic = renderToStaticMarkup(
