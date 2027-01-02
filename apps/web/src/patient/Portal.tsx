@@ -16,6 +16,7 @@ import {
   Navigation,
   Gift,
   RefreshCw,
+  Repeat2,
   ArrowLeftRight,
   UserRound,
   X,
@@ -58,7 +59,7 @@ type Props = {
   calls?: CallGateway;
   tracking?: Tracking;
 };
-function Overview({
+export function Overview({
   visits,
   now,
   name,
@@ -74,6 +75,7 @@ function Overview({
   go: (page: Page, visit?: Visit) => void;
 }) {
   const { completed } = divide(visits, now);
+  const latest = completed[0];
   const affected = visits.filter(v=>v.holiday).length;
   const [selected, select] = useState("");
   const today = dayKey(now),
@@ -93,6 +95,12 @@ function Overview({
               <CalendarPlus />
               Book a visit
             </button>
+            {latest && (
+              <button className="ws-secondary" onClick={() => rebook(latest)}>
+                <Repeat2 />
+                Rebook
+              </button>
+            )}
             <button className="ws-secondary" onClick={() => go("call")}>
               <PhoneCall />
               Book a call

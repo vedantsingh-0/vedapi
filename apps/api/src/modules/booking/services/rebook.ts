@@ -73,15 +73,14 @@ async function sourceBooking(
   });
   if (!booking)
     throw ApiError.notFound("BOOKING_NOT_FOUND", "Appointment not found.");
-  if (
-    !["COMPLETED", "CANCELLED", "NO_SHOW", "DECLINED", "EXPIRED"].includes(
-      booking.status,
-    ) ||
-    booking.scheduledStart >= new Date()
-  ) {
+  // A completed visit is final even if it ended before its scheduled start.
+  const pastClosure =
+    ["CANCELLED", "NO_SHOW", "DECLINED", "EXPIRED"].includes(booking.status) &&
+    booking.scheduledStart < new Date();
+  if (booking.status !== "COMPLETED" && !pastClosure) {
     throw ApiError.badRequest(
       "NOT_PAST",
-      "Choose a past appointment to rebook.",
+      "Choose a completed visit or a closed past appointment to rebook.",
     );
   }
   return booking;

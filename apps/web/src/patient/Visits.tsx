@@ -24,7 +24,7 @@ import {
 import { addressText, type PatientGateway } from "./gateway";
 import {
   canCancel,
-  closed,
+  canRebook,
   dateOf,
   divide,
   homeSteps,
@@ -93,7 +93,7 @@ export function VisitRows({
             )}
             <ChevronRight className="pt-arrow" />
           </button>
-          {rebook && !notes && closed(v) && Date.parse(start(v)) < Date.now() && (
+          {rebook && !notes && canRebook(v) && (
             <button className="ws-secondary pt-rebook" onClick={() => rebook(v)}
               aria-label={"Rebook " + b.service.name + " with " + b.physiotherapist.displayName + " on " + formatDay(date)}>
               Rebook
@@ -355,7 +355,7 @@ export function Detail({
         <Notes visit={visit} gateway={gateway} />
       )}
       <div className="ws-actions">
-        {closed(visit) && Date.parse(start(visit)) < Date.now() && (
+        {canRebook(visit) && (
           <button className="ws-button" onClick={book}>
             Rebook
           </button>
