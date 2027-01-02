@@ -49,11 +49,13 @@ export function Status({ visit }: { visit: Visit }) {
 export function VisitRows({
   visits,
   open,
+  rebook,
   empty,
   notes = false,
 }: {
   visits: Visit[];
   open: (v: Visit) => void;
+  rebook?: (v: Visit) => void;
   empty: string;
   notes?: boolean;
 }) {
@@ -64,7 +66,8 @@ export function VisitRows({
         const date = dateOf(v),
           b = v.booking;
         return (
-          <button className="pt-row" key={v.bookingId} onClick={() => open(v)}>
+          <div className="pt-row-wrap" key={v.bookingId}>
+          <button className="pt-row" onClick={() => open(v)}>
             <span className="pt-date">
               <strong>{Number(date.slice(-2))}</strong>
               {formatDay(date, { month: "short" })}
@@ -89,6 +92,13 @@ export function VisitRows({
             )}
             <ChevronRight className="pt-arrow" />
           </button>
+          {rebook && !notes && closed(v) && Date.parse(start(v)) < Date.now() && (
+            <button className="ws-secondary pt-rebook" onClick={() => rebook(v)}
+              aria-label={"Rebook " + b.service.name + " with " + b.physiotherapist.displayName + " on " + formatDay(date)}>
+              Rebook
+            </button>
+          )}
+          </div>
         );
       })}
     </div>
@@ -98,12 +108,14 @@ export function Visits({
   visits,
   now,
   open,
+  rebook,
   notes = false,
   book,
 }: {
   visits: Visit[];
   now: number;
   open: (v: Visit) => void;
+  rebook: (v: Visit) => void;
   notes?: boolean;
   book: () => void;
 }) {
@@ -170,6 +182,7 @@ export function Visits({
         <VisitRows
           visits={list.slice((current - 1) * 10, current * 10)}
           open={open}
+          rebook={rebook}
           notes={notes}
           empty={
             query.trim()
@@ -338,9 +351,9 @@ export function Detail({
         <Notes visit={visit} gateway={gateway} />
       )}
       <div className="ws-actions">
-        {closed(visit) && (
+        {closed(visit) && Date.parse(start(visit)) < Date.now() && (
           <button className="ws-button" onClick={book}>
-            Book again <ArrowRight />
+            Rebook
           </button>
         )}
         {canCancel(visit) && (

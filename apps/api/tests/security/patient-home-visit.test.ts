@@ -1256,6 +1256,65 @@ describe("Patient home visit flow", () => {
       }
     },
   );
+  it("rebooks a past home visit atomically, checks ownership and deduplicates retries", async () => {
+    const past = new Date(Date.now() - 86400000);
+    const details = {
+      patientId, serviceId, physiotherapistId: provider, patientAddressId: addressId,
+      visitType: "HOME_VISIT" as const, durationMinutes: 45,
+    };
+    const original = await db.booking.create({
+      data: {
+        ...details, status: "COMPLETED", scheduledStart: past,
+        scheduledEnd: new Date(+past + 45 * 60000),
+      },
+    });
+    const slots = Array.from({ length: 20 }, (_, i) => ({
+      date: new Date(+new Date(date) + (60 + i * 2) * 86400000).toISOString().slice(0, 10),
+      startTime: "09:00",
+    }));
+    const busy = new Date(slots[2].date + "T09:00:00+05:30");
+    await db.booking.create({
+      data: {
+        ...details, status: "CONFIRMED", scheduledStart: busy,
+        scheduledEnd: new Date(+busy + 45 * 60000),
+      },
+    });
+    const path = "/api/bookings/" + original.id + "/rebook";
+    const key = randomUUID();
+    const send = (token: string, suffix = "", requestKey: string = key) =>
+      request(app).post(path + suffix).set("Authorization", auth(token))
+        .set("Idempotency-Key", requestKey).send({ slots });
+    const where = { serviceId, scheduledStart: { gte: new Date(slots[0].date) } };
+    try {
+      await send(other, "/availability").expect(404);
+      await send(other).expect(404);
+      await send(therapist).expect(403);
+      await send(patient, "", "bad-key").expect(400);
+      const preview = await send(patient, "/availability").expect(200);
+      expect(preview.body.availability[2].available).toBe(false);
+      expect(preview.body.availability[2].availableTimes).toContain("10:00");
+      await send(patient).expect(409);
+      expect(await db.booking.count({ where })).toBe(1);
+      slots[2].startTime = "10:00";
+      const created = await send(patient).expect(201);
+      expect(created.body.bookingIds).toHaveLength(20);
+      expect((await send(patient).expect(201)).body).toEqual(created.body);
+      await send(patient, "", randomUUID()).expect(409);
+      const rows = await db.booking.findMany({
+        where: { id: { in: created.body.bookingIds } },
+        include: { homeVisit: true }, orderBy: { scheduledStart: "asc" },
+      });
+      expect(rows).toHaveLength(20);
+      expect(rows[2].scheduledStart).toEqual(new Date(slots[2].date + "T10:00:00+05:30"));
+      for (const row of rows) {
+        expect(row).toMatchObject({ ...details, status: "ACCEPTED", homeVisit: { status: "ASSIGNED" } });
+      }
+      expect(await db.booking.count({ where })).toBe(21);
+    } finally {
+      await db.booking.deleteMany({ where });
+      await db.booking.delete({ where: { id: original.id } });
+    }
+  });
   it("starts a confirmed home visit without travel or arrival and records only actual transitions", async () => {
     const created = await book(patient, randomUUID(), "09:00").expect(201);
     const id = created.body.booking.id;

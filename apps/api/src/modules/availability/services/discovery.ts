@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { occupiedStatuses } from "../../booking/services/occupied.js";
 import { fitsWorkingHours, getDayOfWeek } from "./availability.js";
@@ -56,50 +57,10 @@ export async function openingsFor(
 ) {
   const results = new Map<string, ReturnType<typeof calculate>>();
   if (!ids.length) return results;
-  const day = indiaDay(preferred);
-  const start = homeStart(day, "00:00");
-  const end = new Date(+start + 86400000);
-  const date = calendarDate(day);
-  const physiotherapistId = { in: ids };
-  const [hours, exceptions, visits, calls] = await Promise.all([
-    prisma.availabilitySlot.findMany({
-      where: {
-        physiotherapistId,
-        dayOfWeek: getDayOfWeek(date),
-        isActive: true,
-      },
-      select: { physiotherapistId: true, startTime: true, endTime: true },
-    }),
-    prisma.availabilityException.findMany({
-      where: {
-        physiotherapistId,
-        isActive: true,
-        date: { gte: date, lt: new Date(+date + 86400000) },
-      },
-      select: { physiotherapistId: true, startTime: true, endTime: true },
-    }),
-    prisma.booking.findMany({
-      where: {
-        physiotherapistId,
-        status: { in: occupiedStatuses },
-        scheduledStart: { lt: end },
-        scheduledEnd: { gt: start },
-      },
-      select: {
-        physiotherapistId: true,
-        scheduledStart: true,
-        scheduledEnd: true,
-      },
-    }),
-    prisma.introCall.findMany({
-      where: {
-        physiotherapistId,
-        status: "CONFIRMED",
-        preferredAt: { gt: new Date(+start - 1800000), lt: end },
-      },
-      select: { physiotherapistId: true, preferredAt: true },
-    }),
-  ]);
+  const start = homeStart(indiaDay(preferred), "00:00");
+  const { hours, exceptions, visits, calls } = await loadSchedule(
+    prisma, ids, preferred, preferred, [getDayOfWeek(calendarDate(indiaDay(preferred)))],
+  );
   const bySlot = group(hours),
     byException = group(exceptions),
     byVisit = group(visits),
@@ -121,6 +82,98 @@ export async function openingsFor(
       ),
     );
   return results;
+}
+
+// Fetch a whole date range once, even for a 20-visit alternate-day plan.
+async function loadSchedule(
+  db: Prisma.TransactionClient,
+  ids: string[],
+  first: Date,
+  last: Date,
+  days: ReturnType<typeof getDayOfWeek>[],
+) {
+  const day = indiaDay(first);
+  const start = homeStart(day, "00:00");
+  const end = new Date(+homeStart(indiaDay(last), "00:00") + 86400000);
+  const date = calendarDate(day);
+  const physiotherapistId = { in: ids };
+  const [hours, exceptions, visits, calls] = await Promise.all([
+    db.availabilitySlot.findMany({
+      where: {
+        physiotherapistId,
+        dayOfWeek: { in: days },
+        isActive: true,
+      },
+      select: { physiotherapistId: true, dayOfWeek: true, startTime: true, endTime: true },
+    }),
+    db.availabilityException.findMany({
+      where: {
+        physiotherapistId,
+        isActive: true,
+        date: { gte: date, lt: new Date(+calendarDate(indiaDay(last)) + 86400000) },
+      },
+      select: { physiotherapistId: true, date: true, startTime: true, endTime: true },
+    }),
+    db.booking.findMany({
+      where: {
+        physiotherapistId,
+        status: { in: occupiedStatuses },
+        scheduledStart: { lt: end },
+        scheduledEnd: { gt: start },
+      },
+      select: {
+        physiotherapistId: true,
+        scheduledStart: true,
+        scheduledEnd: true,
+      },
+    }),
+    db.introCall.findMany({
+      where: {
+        physiotherapistId,
+        status: "CONFIRMED",
+        preferredAt: { gt: new Date(+start - 1800000), lt: end },
+      },
+      select: { physiotherapistId: true, preferredAt: true },
+    }),
+  ]);
+  return { hours, exceptions, visits, calls };
+}
+
+export async function repeatOpenings(
+  db: Prisma.TransactionClient,
+  id: string,
+  patientId: string,
+  starts: Date[],
+  minutes: number,
+) {
+  const days = starts.map((s) => getDayOfWeek(calendarDate(indiaDay(s))));
+  const first = starts[0], last = starts[starts.length - 1];
+  const [schedule, patientVisits] = await Promise.all([
+    loadSchedule(db, [id], first, last, [...new Set(days)]),
+    db.booking.findMany({
+      where: {
+        patientId,
+        status: { in: occupiedStatuses },
+        scheduledEnd: { gt: homeStart(indiaDay(first), "00:00") },
+        scheduledStart: { lt: new Date(+homeStart(indiaDay(last), "00:00") + 86400000) },
+      },
+      select: { scheduledStart: true, scheduledEnd: true },
+    }),
+  ]);
+  const visits = [...schedule.visits, ...patientVisits];
+  const now = Date.now();
+  return starts.map((preferred, i) => {
+    const day = indiaDay(preferred);
+    const start = homeStart(day, "00:00");
+    const end = +start + 86400000;
+    return calculate(
+      start, preferred, minutes, false, now,
+      schedule.hours.filter((slot) => slot.dayOfWeek === days[i]),
+      schedule.exceptions.filter((e) => e.date.toISOString().slice(0, 10) === day),
+      visits.filter((v) => +v.scheduledStart < end && +v.scheduledEnd > +start),
+      schedule.calls.filter((c) => +c.preferredAt < end && +c.preferredAt + 1800000 > +start),
+    );
+  });
 }
 
 export async function openings(

@@ -5,6 +5,7 @@ import {
 } from "../../availability/services/discovery.js";
 import { occupiedStatuses } from "../../booking/services/occupied.js";
 import { requireHomeVisitZone } from "./coverage.js";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
 import { indiaDay, indiaTime } from "../../availability/services/india-time.js";
@@ -72,8 +73,9 @@ export function estimateTravelTime(distanceKm: number): number {
 export async function checkServiceAreaMatch(
   patientAddressId: string,
   physiotherapistId: string,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<{ match: boolean; serviceAreaId?: string; distanceKm?: number }> {
-  const address = await prisma.patientAddress.findUnique({
+  const address = await db.patientAddress.findUnique({
     where: { id: patientAddressId },
     select: addressFields,
   });
@@ -82,7 +84,7 @@ export async function checkServiceAreaMatch(
       "PATIENT_ADDRESS_NOT_FOUND",
       "Patient address not found",
     );
-  const areas = await prisma.serviceArea.findMany({
+  const areas = await db.serviceArea.findMany({
     where: { physiotherapistId, isActive: true },
     select: areaFields,
   });

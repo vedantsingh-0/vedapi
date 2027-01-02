@@ -1,3 +1,4 @@
+import { previewRebook, requestRebook } from "./rebook";
 import * as visits from "@/visits/api";
 import { api } from "@/api/client";
 import { live, pages } from "@/workspace/gateway";
@@ -12,6 +13,8 @@ export interface PatientGateway {
   findProviders: typeof visits.findProviders;
   availableTimes?: (selection: visits.Selection) => string[];
   requestVisit: typeof visits.requestVisit;
+  previewRebook: typeof previewRebook;
+  requestRebook: typeof requestRebook;
   cancelVisit: typeof visits.cancelVisit;
   notes: typeof live.notes;
   appointments: () => Promise<Visit[]>;
@@ -50,6 +53,8 @@ const addressPath = (pid: string, id: string) =>
   "/api/patients/" + pid + "/addresses/" + id;
 export const patientAPI: PatientGateway = {
   ...visits,
+  previewRebook,
+  requestRebook,
   notes: live.notes,
   async appointments() {
     const [home, all] = await Promise.all([

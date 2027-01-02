@@ -36,6 +36,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("Patient dashboard", () => {
+  it("offers a separate Rebook button only for a closed past visit", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-01-02T00:00:00Z"));
+    const rows = (status: string, notes = false) => renderToStaticMarkup(
+      <VisitRows visits={[{ ...home, status }]} open={vi.fn()} rebook={vi.fn()} empty="None" notes={notes} />,
+    );
+    expect(rows("COMPLETED")).toContain('aria-label="Rebook Knee visit');
+    expect(rows("ON_THE_WAY")).not.toContain("Rebook");
+    expect(rows("COMPLETED", true)).not.toContain("Rebook");
+  });
   it("uses the home lifecycle once and includes clinic appointments in time order", () => {
     const visits = combine([home], [booking, clinic]);
     expect(visits.map((v) => v.status)).toEqual(["CONFIRMED", "ON_THE_WAY"]);

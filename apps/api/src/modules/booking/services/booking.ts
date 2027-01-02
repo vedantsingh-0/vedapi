@@ -210,16 +210,17 @@ async function validateBookingAccess(
   return { booking };
 }
 
-async function validateBookingCreation(
+export async function validateBookingCreation(
   patientId: string,
   input: CreateBookingInput,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<{
   physiotherapist: { id: string; clinicId: string | null; isActive: boolean };
   service: { id: string; visitType: string; isActive: boolean };
   patientAddress: { id: string; patientId: string } | null;
 }> {
   // Reject bookings for inactive/archived patients (server-side enforcement).
-  const patient = await prisma.patient.findUnique({
+  const patient = await db.patient.findUnique({
     where: { id: patientId },
     select: { id: true, isActive: true, clinicId: true },
   });
@@ -234,7 +235,7 @@ async function validateBookingCreation(
   }
 
   // Validate physiotherapist exists and is active
-  const physiotherapist = await prisma.physiotherapist.findUnique({
+  const physiotherapist = await db.physiotherapist.findUnique({
     where: { id: input.physiotherapistId },
     select: {
       id: true,
@@ -274,7 +275,7 @@ async function validateBookingCreation(
   }
 
   // Validate service exists and is active
-  const service = await prisma.service.findUnique({
+  const service = await db.service.findUnique({
     where: { id: input.serviceId },
     select: { id: true, visitType: true, isActive: true },
   });
@@ -296,7 +297,7 @@ async function validateBookingCreation(
   }
 
   // Validate physiotherapist offers this service
-  const physioService = await prisma.physiotherapistService.findUnique({
+  const physioService = await db.physiotherapistService.findUnique({
     where: {
       physiotherapistId_serviceId: {
         physiotherapistId: input.physiotherapistId,
@@ -322,7 +323,7 @@ async function validateBookingCreation(
       );
     }
 
-    patientAddress = await prisma.patientAddress.findUnique({
+    patientAddress = await db.patientAddress.findUnique({
       where: { id: input.patientAddressId },
       select: { id: true, patientId: true },
     });
@@ -490,6 +491,78 @@ async function failIdempotencyKey(key: string, userId: string): Promise<void> {
 // PUBLIC FUNCTION STUBS
 // ============================================
 
+// Keep individual and repeat requests on the same booking and history lifecycle.
+export async function insertBooking(
+  tx: Prisma.TransactionClient,
+  input: CreateBookingInput,
+  patientId: string,
+  userId: string,
+  physiotherapist: { id: string; clinicId: string | null },
+  scheduledStart: Date,
+  scheduledEnd: Date,
+) {
+  const home = input.visitType === "HOME_VISIT";
+  // Create the booking
+  const booking = await tx.booking.create({
+    data: {
+      patientId,
+      physiotherapistId: physiotherapist.id,
+      serviceId: input.serviceId,
+      patientAddressId: input.patientAddressId ?? null,
+      clinicId: physiotherapist.clinicId,
+      visitType: input.visitType,
+      scheduledStart,
+      scheduledEnd,
+      durationMinutes: input.durationMinutes,
+      status: home ? "ACCEPTED" : "REQUESTED",
+      patientNotes: input.notes,
+      bookingNotes: null,
+      cancellationReason: null,
+    },
+  });
+
+  // Create initial status history
+  await tx.bookingStatusHistory.create({
+    data: {
+      bookingId: booking.id,
+      fromStatus: null,
+      toStatus: "REQUESTED",
+      changedByUserId: userId,
+      note: "Booking requested by patient",
+    },
+  });
+
+  if (home) {
+    // Match the existing assignment contract in one atomic transaction.
+    // Only the therapist can move the visit to ACCEPTED and booking to CONFIRMED.
+    const visit = await tx.homeVisit.create({
+      data: {
+        bookingId: booking.id,
+        status: "ASSIGNED",
+        assignedAt: new Date(),
+      },
+    });
+    await tx.homeVisitStatusHistory.create({
+      data: {
+        homeVisitId: visit.id,
+        fromStatus: "REQUESTED",
+        toStatus: "ASSIGNED",
+        changedByUserId: userId,
+      },
+    });
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: booking.id,
+        fromStatus: "REQUESTED",
+        toStatus: "ACCEPTED",
+        changedByUserId: userId,
+        note: "Awaiting therapist confirmation",
+      },
+    });
+  }
+  return booking;
+}
+
 export async function createBooking(
   input: CreateBookingInput,
   reqUser: { sub: string; role: string; clinicId: string | null },
@@ -625,66 +698,7 @@ export async function createBooking(
         );
       }
 
-      const home = input.visitType === "HOME_VISIT";
-      // Create the booking
-      const booking = await tx.booking.create({
-        data: {
-          patientId,
-          physiotherapistId: physiotherapist.id,
-          serviceId: service.id,
-          patientAddressId: patientAddress?.id ?? null,
-          clinicId: physiotherapist.clinicId,
-          visitType: input.visitType,
-          scheduledStart,
-          scheduledEnd,
-          durationMinutes: input.durationMinutes,
-          status: home ? "ACCEPTED" : "REQUESTED",
-          patientNotes: input.notes,
-          bookingNotes: null,
-          cancellationReason: null,
-        },
-      });
-
-      // Create initial status history
-      await tx.bookingStatusHistory.create({
-        data: {
-          bookingId: booking.id,
-          fromStatus: null,
-          toStatus: "REQUESTED",
-          changedByUserId: reqUser.sub,
-          note: "Booking requested by patient",
-        },
-      });
-
-      if (home) {
-        // Match the existing assignment contract in one atomic transaction.
-        // Only the therapist can move the visit to ACCEPTED and booking to CONFIRMED.
-        const visit = await tx.homeVisit.create({
-          data: {
-            bookingId: booking.id,
-            status: "ASSIGNED",
-            assignedAt: new Date(),
-          },
-        });
-        await tx.homeVisitStatusHistory.create({
-          data: {
-            homeVisitId: visit.id,
-            fromStatus: "REQUESTED",
-            toStatus: "ASSIGNED",
-            changedByUserId: reqUser.sub,
-          },
-        });
-        await tx.bookingStatusHistory.create({
-          data: {
-            bookingId: booking.id,
-            fromStatus: "REQUESTED",
-            toStatus: "ACCEPTED",
-            changedByUserId: reqUser.sub,
-            note: "Awaiting therapist confirmation",
-          },
-        });
-      }
-      return booking;
+      return insertBooking(tx, input, patientId, reqUser.sub, physiotherapist, scheduledStart, scheduledEnd);
     });
 
     // Return the booking with relations

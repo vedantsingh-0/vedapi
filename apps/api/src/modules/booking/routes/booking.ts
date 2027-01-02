@@ -1,3 +1,4 @@
+import rebook from "./rebook.js";
 import { Router } from "express";
 import {
   createBookingController,
@@ -32,6 +33,7 @@ const router = Router();
 router.use(authenticate);
 
 // Patient booking routes
+router.use(rebook);
 router.post("/", validate(createBookingSchema), createBookingController);
 router.get("/me", validate(listBookingsQuerySchema), getMyBookingsController);
 // Physiotherapist list routes MUST be registered before "/:id": otherwise
