@@ -1,3 +1,4 @@
+import holidays from "./holidays.js";
 import { Router } from "express";
 import {
   getMyAvailabilityController,
@@ -29,6 +30,7 @@ const router = Router();
 
 // All endpoints require authentication
 router.use(authenticate);
+router.use(holidays);
 
 // Availability check - public endpoint (no role restriction, but requires auth for now)
 router.get("/check", validate(checkAvailabilitySchema), checkAvailabilityController);

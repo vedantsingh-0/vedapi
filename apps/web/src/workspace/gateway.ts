@@ -9,6 +9,7 @@ import {
 import type { AssignedBooking, AssignedHomeVisit } from "@/schedule/types";
 import {
   appointments,
+  markHolidayVisits,
   type Schedule,
   type Appointment,
   type Action,
@@ -62,10 +63,12 @@ function list<T>(url: string, field: string) {
 }
 export const live: Gateway = {
   async schedule() {
-    const [assigned, home, requested] = await Promise.allSettled([
+    const [assigned, home, requested, holidays] = await Promise.allSettled([
       list<AssignedBooking>("/api/bookings/assigned", "bookings"),
       list<AssignedHomeVisit>("/api/home-visits/assigned", "homeVisits"),
       list<AssignedBooking>("/api/bookings/requests", "bookings"),
+      api.get<{ holidays: { date: string }[] }>("/api/availability/holidays")
+        .then(result => result.holidays.map(h => h.date)),
     ]);
     const errors: string[] = [];
     function values<T>(r: PromiseSettledResult<T[]>, name: string) {
@@ -78,7 +81,7 @@ export const live: Gateway = {
       values(home, "Home visits"),
       values(requested, "Requests"),
     );
-    return { visits, errors };
+    return { visits: markHolidayVisits(visits, values(holidays, "Holidays")), errors };
   },
   async transition(v, action) {
     if (v.homeVisitId && action.slug !== "decline") {

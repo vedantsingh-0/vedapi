@@ -54,12 +54,13 @@ export async function openingsFor(
   preferred: Date,
   minutes: number,
   isCall = false,
+  db: Prisma.TransactionClient = prisma,
 ) {
   const results = new Map<string, ReturnType<typeof calculate>>();
   if (!ids.length) return results;
   const start = homeStart(indiaDay(preferred), "00:00");
   const { hours, exceptions, visits, calls } = await loadSchedule(
-    prisma, ids, preferred, preferred, [getDayOfWeek(calendarDate(indiaDay(preferred)))],
+    db, ids, preferred, preferred, [getDayOfWeek(calendarDate(indiaDay(preferred)))],
   );
   const bySlot = group(hours),
     byException = group(exceptions),

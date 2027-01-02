@@ -1315,6 +1315,78 @@ describe("Patient home visit flow", () => {
       await db.booking.delete({ where: { id: original.id } });
     }
   });
+  it("isolates a holiday to one rebooked date and lets only admin replace the assigned clinician", async () => {
+    const admin = await person("PLATFORM_ADMIN", "holiday-admin");
+    const dayOff = new Date(+new Date(date) + 45 * 86400000).toISOString().slice(0,10);
+    const slots = [0,1,2].map(i=>({
+      date:new Date(+new Date(dayOff) + (i-1)*86400000).toISOString().slice(0,10),
+      startTime:"09:00",
+    }));
+    const past = new Date(Date.now() - 86400000);
+    const original = await db.booking.create({ data: {
+      patientId, serviceId, physiotherapistId:provider, patientAddressId:addressId,
+      visitType:"HOME_VISIT", status:"COMPLETED", durationMinutes:45,
+      scheduledStart:past, scheduledEnd:new Date(+past+45*60000),
+    }});
+    const path="/api/availability/holidays";
+    const alerts="/api/admin/holidays";
+    const patientPath="/api/bookings/holidays";
+    const get=(url:string,token:string)=>request(app).get(url).set("Authorization",auth(token));
+    const mark=(token:string,day=dayOff)=>request(app).post(path).set("Authorization",auth(token)).send({date:day});
+    const plan=(suffix="")=>request(app).post("/api/bookings/"+original.id+"/rebook"+suffix)
+      .set("Authorization",auth(patient)).set("Idempotency-Key",randomUUID()).send({slots});
+    let ids:string[]=[];
+    try {
+      ids = (await plan().expect(201)).body.bookingIds;
+      const visit=ids[1];
+      const change=(action:string,token=therapist)=>request(app).patch("/api/home-visits/"+visit+"/"+action)
+        .set("Authorization",auth(token)).send({});
+      await change("accept").expect(200);
+      await mark(patient).expect(403);
+      await mark(therapist,"2020-01-01").expect(400);
+      const dayInfo=(await mark(therapist).expect(201)).body;
+      expect(dayInfo.visits).toBe(1);
+      expect((await mark(therapist).expect(201)).body.id).toBe(dayInfo.id);
+      expect((await get(path,therapist).expect(200)).body.holidays).toContainEqual({id:dayInfo.id,date:dayOff});
+      await request(app).delete(path+"/"+dayInfo.id).set("Authorization",auth(otherTherapist)).expect(404);
+      await change("start").expect(409);
+      await change("on-the-way").expect(409);
+      await get(alerts,patient).expect(403);
+      await get(patientPath,therapist).expect(403);
+      expect((await get(patientPath,patient).expect(200)).body.bookingIds).toEqual([visit]);
+      expect((await get(patientPath,other).expect(200)).body.bookingIds).toEqual([]);
+      const list=(await get(alerts,admin.token).expect(200)).body.holidays;
+      expect(list.find((d:{id:string})=>d.id===dayInfo.id).visits).toMatchObject([{id:visit,canReplace:true}]);
+      const replacement=alerts+"/"+dayInfo.id+"/visits/"+visit;
+      const assign=(token:string,providerId=otherProvider)=>request(app).post(replacement)
+        .set("Authorization",auth(token)).send({providerId});
+      await assign(therapist).expect(403);
+      await assign(admin.token,provider).expect(409);
+      expect((await get(replacement,admin.token).expect(200)).body.providers).toEqual([{id:otherProvider,displayName:"two"}]);
+      const second=(await mark(otherTherapist).expect(201)).body;
+      await assign(admin.token).expect(409);
+      await request(app).delete(path+"/"+second.id).set("Authorization",auth(otherTherapist)).expect(204);
+      await assign(admin.token).expect(200);
+      await assign(admin.token).expect(409);
+      await change("accept").expect(403);
+      expect((await get(patientPath,patient).expect(200)).body.bookingIds).toEqual([]);
+      const rows=await db.booking.findMany({where:{id:{in:ids}},include:{homeVisit:true},orderBy:{scheduledStart:"asc"}});
+      expect(rows.map(r=>r.physiotherapistId)).toEqual([provider,otherProvider,provider]);
+      expect(rows[1]).toMatchObject({id:visit,patientId,serviceId,patientAddressId:addressId,
+        status:"ACCEPTED",homeVisit:{status:"ASSIGNED",acceptedAt:null}});
+      expect(rows[1].scheduledStart).toEqual(new Date(dayOff+"T09:00:00+05:30"));
+      await change("accept",otherTherapist).expect(200);
+      await change("start",otherTherapist).expect(200);
+      await mark(otherTherapist).expect(409);
+      const result=(await plan("/availability").expect(200)).body;
+      expect(result.availability[1].availableTimes).toEqual([]);
+      await request(app).delete(path+"/"+dayInfo.id).set("Authorization",auth(therapist)).expect(204);
+      expect((await plan("/availability").expect(200)).body.availability[1].available).toBe(true);
+    } finally {
+      await db.availabilityException.deleteMany({where:{date:new Date(dayOff),type:"HOLIDAY",physiotherapistId:{in:[provider,otherProvider]}}});
+      await db.booking.deleteMany({where:{id:{in:[...ids,original.id]}}});
+    }
+  });
   it("starts a confirmed home visit without travel or arrival and records only actual transitions", async () => {
     const created = await book(patient, randomUUID(), "09:00").expect(201);
     const id = created.body.booking.id;

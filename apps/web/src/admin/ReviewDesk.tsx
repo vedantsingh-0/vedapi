@@ -1,3 +1,4 @@
+import { HolidayAlerts } from "./HolidayAlerts";
 import { WorkDesk } from "./WorkDesk";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState, type FormEvent } from "react";
@@ -158,6 +159,7 @@ export function ReviewDesk({
             <RefreshCw size={16} /> Refresh
           </button>
         </div>
+        <HolidayAlerts revision={revision} refresh={() => setRevision(n=>n+1)} />
         <div className="ad-metrics">
           <div>
             <span>Patients</span>

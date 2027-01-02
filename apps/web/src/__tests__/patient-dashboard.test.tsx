@@ -36,6 +36,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("Patient dashboard", () => {
+  it("shows the holiday instead of a false confirmation or delay, then shows the replacement", () => {
+    const visit = { ...home, status:"ACCEPTED", holiday:true };
+    const html = renderToStaticMarkup(<Status visit={visit}/>);
+    expect(html).toContain("On holiday");
+    expect(html).not.toContain("Running late");
+    expect(html).not.toContain("Confirmed");
+    const updated = { ...visit, holiday:false, status:"ASSIGNED", booking:{ ...booking,
+      physiotherapist:{id:"replacement",displayName:"New provider"} } };
+    const replacement = renderToStaticMarkup(<VisitRows visits={[updated]} open={vi.fn()} empty="None" />);
+    expect(replacement).toContain("New provider");
+    expect(replacement).toContain("Awaiting confirmation");
+    expect(replacement).not.toContain("On holiday");
+  });
   it("offers a separate Rebook button only for a closed past visit", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2027-01-02T00:00:00Z"));

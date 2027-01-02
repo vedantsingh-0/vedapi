@@ -57,7 +57,7 @@ export const patientAPI: PatientGateway = {
   requestRebook,
   notes: live.notes,
   async appointments() {
-    const [home, all] = await Promise.all([
+    const [home, all, holidays] = await Promise.all([
       pages(async (page) => {
         const { homeVisits, totalPages } = await visits.getVisits(page);
         return { rows: homeVisits, totalPages };
@@ -69,8 +69,10 @@ export const patientAPI: PatientGateway = {
         }>("/api/bookings/me?limit=100&page=" + page);
         return { rows: bookings, totalPages };
       }),
+      api.get<{ bookingIds: string[] }>("/api/bookings/holidays"),
     ]);
-    return combine(home, all);
+    const ids = new Set(holidays.bookingIds);
+    return combine(home, all).map(v => ids.has(v.bookingId) ? { ...v, holiday:true } : v);
   },
   async makeDefault(pid, id) {
     await api.post(addressPath(pid, id) + "/default", {});

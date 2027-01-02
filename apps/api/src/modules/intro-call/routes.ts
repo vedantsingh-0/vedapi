@@ -4,6 +4,7 @@ import {
   profileFields,
   publicProfile,
 } from "../availability/services/discovery.js";
+import { lockProvider, requireWorkingDay } from "../availability/services/holidays.js";
 import { checkAvailability } from "../availability/services/availability.js";
 import { indiaTime } from "../availability/services/india-time.js";
 import { occupiedStatuses } from "../booking/services/occupied.js";
@@ -218,9 +219,13 @@ router.post(
         "This time is no longer available. Find physiotherapists again to choose another time.",
       );
     try {
-      const call = await prisma.introCall.create({
-        data: { ...data, patientId: patient!.id },
-        select,
+      const call = await prisma.$transaction(async tx => {
+        await lockProvider(tx, provider.id);
+        await requireWorkingDay(tx, provider.id, data.preferredAt);
+        return tx.introCall.create({
+          data: { ...data, patientId: patient!.id },
+          select,
+        });
       });
       res.status(201).json({ call });
     } catch (e) {

@@ -74,6 +74,7 @@ function Overview({
   go: (page: Page, visit?: Visit) => void;
 }) {
   const { completed } = divide(visits, now);
+  const affected = visits.filter(v=>v.holiday).length;
   const [selected, select] = useState("");
   const today = dayKey(now),
     date = selected || today;
@@ -106,6 +107,11 @@ function Overview({
           open={() => go("tracking", trip)}
         />
       )}
+      {affected > 0 && <div className="ws-alert" role="status">
+        <strong>Physiotherapist on holiday</strong>
+        <p>{affected} affected {affected===1?"visit":"visits"}. Please wait for a replacement to be confirmed.</p>
+        <button className="ws-link" onClick={()=>go("appointments")}>View appointments</button>
+      </div>}
       <div className="pt-grid">
         <NextVisit
           visits={visits}

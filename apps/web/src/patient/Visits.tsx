@@ -38,8 +38,9 @@ export function Status({ visit }: { visit: Visit }) {
   const late = useRunningLate(
     visit.status,
     start(visit),
-    visit.type !== "Clinic",
+    visit.type !== "Clinic" && !visit.holiday,
   );
+  if (visit.holiday) return <span className="ws-status s-LATE">On holiday</span>;
   return (
     <span className={"ws-status s-" + (late ? "LATE" : visit.status)}>
       {late ? "Running late" : visitStatus(visit.status)}
@@ -328,7 +329,10 @@ export function Detail({
           Visit updates
         </button>
       )}
-      {!clinic && step >= 0 && (
+      {visit.holiday && <div className="ws-alert" role="status">
+        Your physiotherapist is on holiday on this date. A replacement is needed. Please wait for confirmation.
+      </div>}
+      {!visit.holiday && !clinic && step >= 0 && (
         <ol className="pt-steps" aria-label="Visit progress">
           {homeSteps.map((s, i) => (
             <li
@@ -342,7 +346,7 @@ export function Detail({
           ))}
         </ol>
       )}
-      {step === 0 && !clinic && (
+      {!visit.holiday && step === 0 && !clinic && (
         <p className="ws-muted">
           Your therapist still needs to accept this request.
         </p>
@@ -428,6 +432,7 @@ export function NextVisit({
                   : "Home visit"}
             </p>
           </div>
+          {next.holiday && <p className="ws-alert">Replacement needed. Please wait for confirmation.</p>}
           <button className="ws-secondary" onClick={() => open(next)}>
             View appointment <ArrowRight />
           </button>

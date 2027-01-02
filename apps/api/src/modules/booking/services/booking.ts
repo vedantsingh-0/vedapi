@@ -1,3 +1,4 @@
+import { guardVisit, lockProvider, requireWorkingDay } from "../../availability/services/holidays.js";
 import { ensureCallFree } from "../../intro-call/schedule.js";
 import { occupiedStatuses } from "./occupied.js";
 import type { Prisma } from "@prisma/client";
@@ -673,6 +674,7 @@ export async function createBooking(
       // Lock the therapist row before checking again. Two concurrent requests
       // must not both see the same free time and create competing bookings.
       await tx.$queryRaw`SELECT id FROM physiotherapists WHERE id = ${physiotherapist.id} FOR UPDATE`;
+      await requireWorkingDay(tx, physiotherapist.id, scheduledStart);
       await ensureCallFree(
         tx,
         physiotherapist.id,
@@ -1027,11 +1029,12 @@ export async function cancelBooking(
   }
 
   await prisma.$transaction(async (tx) => {
+    await lockProvider(tx, booking.physiotherapistId);
     const current = await tx.booking.findUnique({
       where: { id: params.id },
-      select: { status: true },
+      select: { status: true, physiotherapistId: true },
     });
-    if (!current || current.status !== booking.status) {
+    if (!current || current.physiotherapistId !== booking.physiotherapistId || current.status !== booking.status) {
       throw ApiError.conflict(
         "STATUS_CHANGED",
         "Booking status has changed, cannot cancel",
@@ -1171,6 +1174,7 @@ export async function rescheduleBooking(
 
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM physiotherapists WHERE id = ${booking.physiotherapistId} FOR UPDATE`;
+      await requireWorkingDay(tx, booking.physiotherapistId, scheduledStart);
     await ensureCallFree(
       tx,
       booking.physiotherapistId,
@@ -1194,9 +1198,9 @@ export async function rescheduleBooking(
       );
     const current = await tx.booking.findUnique({
       where: { id: params.id },
-      select: { status: true },
+      select: { status: true, physiotherapistId: true },
     });
-    if (!current || current.status !== booking.status) {
+    if (!current || current.physiotherapistId !== booking.physiotherapistId || current.status !== booking.status) {
       throw ApiError.conflict(
         "STATUS_CHANGED",
         "Booking status has changed, cannot reschedule",
@@ -1489,6 +1493,7 @@ export async function acceptBooking(
 
   // Perform acceptance in a transaction
   await prisma.$transaction(async (tx) => {
+    await guardVisit(tx, params.id, physiotherapistId);
     // Double-check status hasn't changed (race condition protection)
     const currentBooking = await tx.booking.findUnique({
       where: { id: params.id },
@@ -1827,6 +1832,7 @@ export async function declineBooking(
 
   // Perform decline in a transaction
   await prisma.$transaction(async (tx) => {
+    await guardVisit(tx, params.id, physiotherapistId);
     // Double-check status hasn't changed (race condition protection)
     const currentBooking = await tx.booking.findUnique({
       where: { id: params.id },

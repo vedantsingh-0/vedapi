@@ -4,7 +4,9 @@ import { startHomeVisitSession, markHomeVisitNoShow } from "../../src/modules/ho
 const db = vi.hoisted(() => ({
   physiotherapist: { findUnique: vi.fn() },
   homeVisit: { findUnique: vi.fn(), updateMany: vi.fn() },
-  booking: { updateMany: vi.fn() },
+  booking: { updateMany: vi.fn(), findFirst: vi.fn() },
+  availabilityException: { findFirst: vi.fn() },
+  $queryRaw: vi.fn(),
   bookingStatusHistory: { create: vi.fn() },
   homeVisitStatusHistory: { create: vi.fn() },
   $transaction: vi.fn(),
@@ -29,6 +31,8 @@ beforeEach(() => {
   db.$transaction.mockImplementation((action) => action(db));
   db.homeVisit.updateMany.mockResolvedValue({ count: 1 });
   db.booking.updateMany.mockResolvedValue({ count: 1 });
+  db.booking.findFirst.mockResolvedValue({ scheduledStart: new Date(0) });
+  db.availabilityException.findFirst.mockResolvedValue(null);
   visit("ACCEPTED");
 });
 describe("Starting a home session", () => {
@@ -56,6 +60,13 @@ describe("Starting a home session", () => {
       expect(clearPoint).toHaveBeenCalledWith("booking");
     },
   );
+  it("does not start a visit during a holiday or after reassignment", async () => {
+    db.availabilityException.findFirst.mockResolvedValueOnce({ id: "holiday" });
+    await expect(start()).rejects.toMatchObject({ code: "HOLIDAY" });
+    db.booking.findFirst.mockResolvedValueOnce(null);
+    await expect(start()).rejects.toMatchObject({ code: "ASSIGNMENT_CHANGED" });
+    expect(db.homeVisit.updateMany).not.toHaveBeenCalled();
+  });
   it("rejects other users and other clinicians", async () => {
     await expect(
       startHomeVisitSession("booking", { ...actor, role: "PATIENT" }),
