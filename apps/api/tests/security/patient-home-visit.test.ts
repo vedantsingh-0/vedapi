@@ -1381,6 +1381,12 @@ describe("Patient home visit flow", () => {
       const result=(await plan("/availability").expect(200)).body;
       expect(result.availability[1].availableTimes).toEqual([]);
       await request(app).delete(path+"/"+dayInfo.id).set("Authorization",auth(therapist)).expect(204);
+      const reopened = (await plan("/availability").expect(200)).body.availability[1];
+      // The replacement still holds 09:00 for this patient, not the rest of the day.
+      expect(reopened.available).toBe(false);
+      expect(reopened.availableTimes).not.toContain("09:00");
+      expect(reopened.availableTimes).toContain("10:00");
+      slots[1].startTime = "10:00";
       expect((await plan("/availability").expect(200)).body.availability[1].available).toBe(true);
     } finally {
       await db.availabilityException.deleteMany({where:{date:new Date(dayOff),type:"HOLIDAY",physiotherapistId:{in:[provider,otherProvider]}}});
