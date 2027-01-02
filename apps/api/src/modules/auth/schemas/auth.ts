@@ -77,22 +77,19 @@ export type EmailLoginInput = z.infer<typeof emailLoginSchema.shape.body>;
 export const loginSchema = z.object({
   body: emailLoginSchema.shape.body.extend({ password: passwordInput }),
 });
-export const staffLoginSchema = z.object({
+export const staffCodeSchema = z.object({
   body: z.object({ email: emailAddress, password: passwordInput }).strict(),
+});
+export const staffLoginSchema = z.object({
+  body: staffCodeSchema.shape.body.extend({ emailCode: proofFields.emailCode }),
 });
 export type StaffLoginInput = z.infer<typeof staffLoginSchema.shape.body>;
 
 export const refreshSchema = z.object({
-  body: z.object({
-    refreshToken: z.string().min(1),
-  }),
+  params: z.object({ sessionId: z.uuid() }),
+  body: z.object({}).strict(),
 });
-
-export const logoutSchema = z.object({
-  body: z.object({
-    refreshToken: z.string().min(1).optional(),
-  }),
-});
+export const logoutSchema = refreshSchema;
 
 export type RegisterInput = z.infer<typeof registerSchema.shape.body>;
 export type LoginInput = z.infer<typeof loginSchema.shape.body>;

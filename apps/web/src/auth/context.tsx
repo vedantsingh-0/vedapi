@@ -3,7 +3,8 @@ import { AuthContext, type AuthState } from "./useAuth";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
-  storedRefresh,
+  storedSessionId,
+  closeSession,
   clearTokens,
   hasStoredSession,
   refreshAccessToken,
@@ -32,7 +33,7 @@ interface LoginResponse {
   message: string;
   user: AuthUser;
   accessToken: string;
-  refreshToken: string;
+  sessionId: string;
 }
 
 interface MeResponse {
@@ -107,16 +108,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [clear, loadMe]);
 
   const openSession = useCallback((res: LoginResponse) => {
-    setTokens(res.accessToken, res.refreshToken);
+    setTokens(res.accessToken, res.sessionId);
     setUser(res.user);
   }, []);
 
   const staffLogin = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, emailCode: string) => {
       setError(null);
       const res = await api.post<LoginResponse>(
         "/api/auth/staff/login",
-        { email, password },
+        { email, password, emailCode },
         false,
       );
       openSession(res);
@@ -162,7 +163,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
         false,
       );
-      setTokens(result.accessToken, result.refreshToken);
+      setTokens(result.accessToken, result.sessionId);
       // Registration returns the account before its linked profile is loaded.
       await loadMe();
     },
@@ -170,10 +171,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    const stored = storedRefresh();
+    const stored = storedSessionId();
     clear();
     try {
-      await api.post("/api/auth/logout", { refreshToken: stored }, false);
+      if (stored) await closeSession(stored);
     } catch {
       // Best-effort server logout; local session is cleared regardless.
     }

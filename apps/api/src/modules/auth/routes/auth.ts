@@ -1,4 +1,5 @@
 import { addMissingDocuments } from "../../physiotherapist/documents.js";
+import { requestStaffCode } from "../services/auth.js";
 import { resetPassword } from "../services/recovery.js";
 import { resetSchema } from "../schemas/auth.js";
 import { sendCode } from "../services/verification.js";
@@ -22,6 +23,7 @@ import {
   registerSchema,
   loginSchema,
   staffLoginSchema,
+  staffCodeSchema,
   emailLoginSchema,
   refreshSchema,
   logoutSchema,
@@ -29,7 +31,23 @@ import {
 
 const router = Router();
 
-router.use((_req, res, next) => {
+router.use((req, res, next) => {
+  const site = req.get("Sec-Fetch-Site");
+  const origin = req.get("Origin");
+  const trusted = process.env.WEB_URL || "http://localhost:5173";
+  if (
+    req.method === "POST" &&
+    ((site && site !== "same-origin") ||
+      (origin && origin !== trusted.replace(/\/$/, "")) ||
+      !req.is("application/json"))
+  ) {
+    res
+      .status(403)
+      .json({
+        error: { code: "ORIGIN_DENIED", message: "Use the Vedapi website." },
+      });
+    return;
+  }
   res.set("Cache-Control", "no-store");
   next();
 });
@@ -77,12 +95,29 @@ router.post("/pending-documents", limitAttempts, (req, res, next) => {
     .catch(next);
 });
 router.post(
+  "/staff/email-code",
+  validate(staffCodeSchema),
+  limitAttempts,
+  async (req, res, next) => {
+    try {
+      await requestStaffCode(staffCodeSchema.shape.body.parse(req.body));
+      res.status(202).json({ message: "Check your staff email for the code." });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+router.post(
   "/staff/login",
   validate(staffLoginSchema),
   limitAttempts,
   staffLoginController,
 );
-router.post("/staff/refresh", validate(refreshSchema), refreshController);
+router.post(
+  "/session/:sessionId/staff/refresh",
+  validate(refreshSchema),
+  refreshController,
+);
 router.post("/login", validate(loginSchema), limitAttempts, otpLoginController);
 router.post(
   "/email-login",
@@ -90,8 +125,16 @@ router.post(
   limitAttempts,
   otpLoginController,
 );
-router.post("/refresh", validate(refreshSchema), refreshController);
-router.post("/logout", validate(logoutSchema), logoutController);
+router.post(
+  "/session/:sessionId/refresh",
+  validate(refreshSchema),
+  refreshController,
+);
+router.post(
+  "/session/:sessionId/logout",
+  validate(logoutSchema),
+  logoutController,
+);
 router.post("/logout-all", authenticate, logoutAllController);
 router.get("/me", authenticate, meController);
 

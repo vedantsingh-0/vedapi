@@ -36,6 +36,8 @@ const ids = {
   users: [] as string[],
   clinics: [] as string[],
   patients: [] as string[],
+  services: [] as string[],
+  bookings: [] as string[],
 };
 
 let clinicA = "";
@@ -81,9 +83,7 @@ beforeAll(async () => {
   const clinicAdminBU = await mkUser("clinicadminB", "CLINIC_ADMIN", clinicB);
   const platformAdminU = await mkUser("platformadmin", "PLATFORM_ADMIN", null);
 
-  // Clinic-affiliated physiotherapist (clinicId = A) so the clinic-scoped
-  // physiotherapist access rule applies (no booking needed).
-  await prisma.physiotherapist.create({
+  const clinician = await prisma.physiotherapist.create({
     data: { userId: clinicPhysioAU.id, clinicId: clinicA, displayName: "Clinic Physio A", verificationStatus: "VERIFIED", isActive: true },
   });
 
@@ -97,6 +97,20 @@ beforeAll(async () => {
   patient1Id = p1.id;
   patient2Id = p2.id;
   ids.patients.push(p1.id, p2.id);
+
+  const service = await prisma.service.create({
+    data: { name: "Audit visit", slug: slug("svc"), visitType: "CLINIC_VISIT", isActive: true },
+  });
+  ids.services.push(service.id);
+  const start = new Date(Date.now() + 7 * 86400000);
+  const booking = await prisma.booking.create({
+    data: {
+      patientId: p1.id, physiotherapistId: clinician.id, serviceId: service.id, clinicId: clinicA,
+      visitType: "CLINIC_VISIT", scheduledStart: start, scheduledEnd: new Date(start.getTime() + 3600000),
+      durationMinutes: 60, status: "CONFIRMED",
+    },
+  });
+  ids.bookings.push(booking.id);
 
   tokens = {
     patient1: tok(p1u.id, "PATIENT", null, p1u.email),
@@ -112,6 +126,8 @@ beforeAll(async () => {
 afterAll(async () => {
   // FK-safe teardown; delete audit rows by actor first (no FK to users).
   await prisma.patientAuditLog.deleteMany({ where: { actorUserId: { in: ids.users } } });
+  await prisma.booking.deleteMany({ where: { id: { in: ids.bookings } } });
+  await prisma.service.deleteMany({ where: { id: { in: ids.services } } });
   await prisma.patient.deleteMany({ where: { id: { in: ids.patients } } });
   await prisma.physiotherapist.deleteMany({ where: { userId: { in: ids.users } } });
   await prisma.user.deleteMany({ where: { id: { in: ids.users } } });

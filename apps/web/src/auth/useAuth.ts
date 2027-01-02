@@ -6,7 +6,11 @@ export interface AuthState {
   user: AuthUser | null;
   loading: boolean;
   error: string | null;
-  staffLogin: (email: string, password: string) => Promise<void>;
+  staffLogin: (
+    email: string,
+    password: string,
+    emailCode: string,
+  ) => Promise<void>;
   loginWithOtp: (
     email: string,
     emailCode: string,

@@ -31,13 +31,37 @@ export async function authenticate(
   const token = authHeader.substring(7);
   const payload = verifyAccessToken(token);
 
-  if (!payload) {
+  if (
+    !payload ||
+    (!payload.tokenId &&
+      (process.env.NODE_ENV === "production" ||
+        process.env.VEDAPI_STAGING === "true")) ||
+    ![
+      "PATIENT",
+      "PHYSIOTHERAPIST",
+      "RECEPTIONIST",
+      "CLINIC_ADMIN",
+      "PLATFORM_ADMIN",
+    ].includes(payload.role)
+  ) {
     next(
       ApiError.unauthorized("TOKEN_EXPIRED", "Access token expired or invalid"),
     );
     return;
   }
 
+  const session = {
+    authVersion: payload.authVersion ?? 0,
+    ...(payload.tokenId && {
+      refreshTokens: {
+        some: {
+          id: payload.tokenId,
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+      },
+    }),
+  };
   if (payload.role === "RECEPTIONIST") {
     try {
       const staff =
@@ -45,6 +69,7 @@ export async function authenticate(
         (await prisma.user.findFirst({
           where: {
             id: payload.sub,
+            ...session,
             role: "RECEPTIONIST",
             accountStatus: "ACTIVE",
             clinicId: payload.clinicId,
@@ -79,6 +104,7 @@ export async function authenticate(
       const admin = await prisma.user.findFirst({
         where: {
           id: payload.sub,
+          ...session,
           role: payload.role,
           accountStatus: "ACTIVE",
           clinicId: payload.clinicId,
@@ -105,8 +131,8 @@ export async function authenticate(
       const approved = await prisma.user.findFirst({
         where: {
           id: payload.sub,
+          ...session,
           role: "PHYSIOTHERAPIST",
-          authVersion: payload.authVersion ?? 0,
           clinicId: payload.clinicId,
           accountStatus: "ACTIVE",
           physiotherapist: { isActive: true, verificationStatus: "VERIFIED" },
@@ -132,8 +158,8 @@ export async function authenticate(
       const active = await prisma.user.findFirst({
         where: {
           id: payload.sub,
+          ...session,
           role: "PATIENT",
-          authVersion: payload.authVersion ?? 0,
           accountStatus: "ACTIVE",
           clinicId: payload.clinicId,
         },
@@ -148,27 +174,5 @@ export async function authenticate(
     }
   }
   req.user = payload;
-  next();
-}
-
-export function optionalAuthenticate(
-  req: Request,
-  _res: Response,
-  next: NextFunction,
-): void {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    next();
-    return;
-  }
-
-  const token = authHeader.substring(7);
-  const payload = verifyAccessToken(token);
-
-  if (payload) {
-    req.user = payload;
-  }
-
   next();
 }

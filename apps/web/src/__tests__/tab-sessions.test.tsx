@@ -30,10 +30,12 @@ describe("Independent tab sessions", () => {
       const firstTab = storage();
       const secondTab = storage();
       const fetch = vi.fn(async (_path: string, init: RequestInit) => {
-        const { refreshToken } = JSON.parse(String(init.body));
+        expect(init.body).toBe("{}");
+        expect(init.credentials).toBe("same-origin");
+        const sessionId = _path.split("/")[4];
         return Response.json({
-          accessToken: "access-" + refreshToken,
-          refreshToken: refreshToken + "-rotated",
+          accessToken: "access-" + sessionId,
+          sessionId,
         });
       });
       vi.stubGlobal("fetch", fetch);
@@ -54,21 +56,19 @@ describe("Independent tab sessions", () => {
       expect(b.hasStoredSession()).toBe(false);
       b.setTokens("second-access", second);
       const reload1 = await open(firstTab);
-      expect(reload1.storedRefresh()).toBe(first);
+      expect(reload1.storedSessionId()).toBe(first);
       expect(await reload1.refreshAccessToken()).toBe(true);
       const reload2 = await open(secondTab);
-      expect(reload2.storedRefresh()).toBe(second);
+      expect(reload2.storedSessionId()).toBe(second);
       expect(await reload2.refreshAccessToken()).toBe(true);
       reload2.clearTokens();
       expect(reload2.hasStoredSession()).toBe(false);
       const again = await open(firstTab);
-      expect(again.storedRefresh()).toBe(first + "-rotated");
+      expect(again.storedSessionId()).toBe(first);
       const staff = await open(firstTab, "/staff");
       expect(staff.hasStoredSession()).toBe(false);
       staff.setTokens("staff-access", "staff-session");
-      expect((await open(firstTab, "/visits")).storedRefresh()).toBe(
-        first + "-rotated",
-      );
+      expect((await open(firstTab, "/visits")).storedSessionId()).toBe(first);
       expect((await open(storage(), "/dashboard")).hasStoredSession()).toBe(
         false,
       );

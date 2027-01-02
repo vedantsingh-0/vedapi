@@ -3,7 +3,7 @@ import {
   sealAcademicRoll,
 } from "../../physiotherapist/documents.js";
 import type { User, Prisma } from "@prisma/client";
-import { checkCode, consumeCode } from "./verification.js";
+import { checkCode, consumeCode, sendCode } from "./verification.js";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../../db.js";
 import type { AccessTokenPayload } from "../utils/tokens.js";
@@ -25,6 +25,7 @@ import type {
 } from "../schemas/auth.js";
 
 export interface AuthTokens {
+  sessionId: string;
   accessToken: string;
   refreshToken: string;
 }
@@ -222,19 +223,39 @@ function portalMatches(role: string, staff: boolean) {
     : ["PATIENT", "PHYSIOTHERAPIST"].includes(role);
 }
 
+async function staffAccount(
+  input: Pick<StaffLoginInput, "email" | "password">,
+) {
+  const user = await findAccount(input.email);
+  const valid = await verifyPassword(input.password, user?.passwordHash);
+  if (
+    !user ||
+    !valid ||
+    user.accountStatus !== "ACTIVE" ||
+    !portalMatches(user.role, true)
+  )
+    throw ApiError.unauthorized(
+      "INVALID_CREDENTIALS",
+      "Check your sign-in details and password.",
+    );
+  return user;
+}
+
+export async function requestStaffCode(
+  input: Pick<StaffLoginInput, "email" | "password">,
+) {
+  await staffAccount(input);
+  await sendCode(input.email, "staff");
+}
+
 export async function staffLogin(
   input: StaffLoginInput,
   userAgent?: string,
   ipAddress?: string,
 ) {
-  const user = await findAccount(input.email);
-  const valid = await verifyPassword(input.password, user?.passwordHash);
-  if (!user || !valid || !portalMatches(user.role, true))
-    throw ApiError.unauthorized(
-      "INVALID_CREDENTIALS",
-      "Check your sign-in details and password.",
-    );
-  return finishLogin(user, undefined, userAgent, ipAddress);
+  const user = await staffAccount(input);
+  const proof = await checkCode(input.email, input.emailCode, "staff");
+  return finishLogin(user, undefined, userAgent, ipAddress, proof);
 }
 
 const unavailableOtpLogin = () =>
@@ -265,9 +286,9 @@ export async function otpLogin(
 async function finishLogin(
   user: NonNullable<Awaited<ReturnType<typeof findAccount>>>,
   expectedRole: LoginInput["expectedRole"] | undefined,
-  userAgent?: string,
-  ipAddress?: string,
-  proof?: LoginProof,
+  userAgent: string | undefined,
+  ipAddress: string | undefined,
+  proof: LoginProof,
 ): Promise<{ user: UserWithProfile; tokens: AuthTokens }> {
   // A role choice only narrows access. Never use it to assign a role.
   if (expectedRole && user.role !== expectedRole) {
@@ -316,40 +337,35 @@ async function finishLogin(
   }
 
   const tokens = await prisma.$transaction(async (tx) => {
-    if (proof) {
-      // Claim the proof and issue the session atomically. Recheck eligibility
-      // so a concurrent suspension, password reset or email change cannot win a race.
-      await consumeCode(tx, proof);
-      const current = await tx.user.updateMany({
-        where: {
-          id: user.id,
-          authVersion: user.authVersion,
-          clinicId: user.clinicId,
-          role: user.role,
-          accountStatus: "ACTIVE",
-          email: user.email,
-          emailVerified: user.emailVerified,
-          ...(user.role === "PATIENT"
-            ? { patient: { isActive: true } }
-            : {
+    // Claim the proof and issue the session atomically. Recheck eligibility
+    // so a concurrent suspension, password reset or email change cannot win a race.
+    await consumeCode(tx, proof);
+    const current = await tx.user.updateMany({
+      where: {
+        id: user.id,
+        authVersion: user.authVersion,
+        clinicId: user.clinicId,
+        role: user.role,
+        accountStatus: "ACTIVE",
+        email: user.email,
+        emailVerified: user.emailVerified,
+        ...(user.role === "PATIENT"
+          ? { patient: { isActive: true } }
+          : user.role === "PHYSIOTHERAPIST"
+            ? {
                 physiotherapist: {
                   isActive: true,
                   verificationStatus: "VERIFIED",
                 },
-              }),
-        },
-        data: {
-          lastLoginAt: new Date(),
-          emailVerified: user.emailVerified ?? new Date(),
-        },
-      });
-      if (!current.count) throw unavailableOtpLogin();
-    } else {
-      await tx.user.update({
-        where: { id: user.id },
-        data: { lastLoginAt: new Date() },
-      });
-    }
+              }
+            : { passwordHash: user.passwordHash }),
+      },
+      data: {
+        lastLoginAt: new Date(),
+        emailVerified: user.emailVerified ?? new Date(),
+      },
+    });
+    if (!current.count) throw unavailableOtpLogin();
     return generateTokens(user, userAgent, ipAddress, tx);
   });
 
@@ -374,8 +390,11 @@ async function generateTokens(
   userAgent?: string,
   ipAddress?: string,
   db: Prisma.TransactionClient = prisma,
+  sessionId: string = randomUUID(),
 ): Promise<AuthTokens> {
+  const tokenId = randomUUID();
   const accessTokenPayload: AccessTokenPayload = {
+    tokenId,
     sub: user.id,
     authVersion: user.authVersion,
     email: null,
@@ -386,9 +405,11 @@ async function generateTokens(
   const accessToken = generateAccessToken(accessTokenPayload);
 
   const refreshTokenPayload = {
+    sessionId,
     sub: user.id,
     authVersion: user.authVersion,
-    tokenId: randomUUID(),
+    tokenId,
+    role: user.role,
   };
 
   const refreshToken = generateRefreshToken(refreshTokenPayload);
@@ -402,16 +423,17 @@ async function generateTokens(
     db,
   );
 
-  return { accessToken, refreshToken };
+  return { accessToken, refreshToken, sessionId };
 }
 
 export async function refresh(
   refreshToken: string,
+  sessionId: string,
   userAgent?: string,
   ipAddress?: string,
   staff = false,
 ): Promise<AuthTokens> {
-  const validation = await validateRefreshToken(refreshToken);
+  const validation = await validateRefreshToken(refreshToken, sessionId);
   if (!validation) {
     throw ApiError.unauthorized(
       "INVALID_REFRESH_TOKEN",
@@ -434,7 +456,12 @@ export async function refresh(
     },
   });
 
-  if (user && !portalMatches(user.role, staff)) {
+  if (
+    user &&
+    (validation.role !== user.role ||
+      validation.authVersion !== user.authVersion ||
+      !portalMatches(user.role, staff))
+  ) {
     throw ApiError.unauthorized(
       "INVALID_REFRESH_TOKEN",
       "Invalid session for this portal.",
@@ -445,7 +472,7 @@ export async function refresh(
   }
 
   // Old sessions must not keep granting access to an unverified public account.
-  if (!staff && !user.emailVerified)
+  if (!user.emailVerified)
     throw ApiError.unauthorized(
       "INVALID_REFRESH_TOKEN",
       "Verify your email and sign in again.",
@@ -482,13 +509,16 @@ export async function refresh(
       );
     }
 
-    return generateTokens(user, userAgent, ipAddress, tx);
+    return generateTokens(user, userAgent, ipAddress, tx, sessionId);
   });
 }
 
-export async function logout(refreshToken?: string): Promise<void> {
+export async function logout(
+  refreshToken: string,
+  sessionId: string,
+): Promise<void> {
   if (refreshToken) {
-    const validation = await validateRefreshToken(refreshToken);
+    const validation = await validateRefreshToken(refreshToken, sessionId);
     if (validation) {
       await revokeRefreshToken(validation.tokenId);
     }
