@@ -2,6 +2,7 @@ import { signupOptions } from "./modules/auth/services/delivery.js";
 import "dotenv/config";
 import express from "express";
 import { stagingAccess, stagingWeb } from "./staging.js";
+import { productionConfig, productionWeb, siteAccess } from "./production.js";
 import { prisma } from "./db.js";
 import cors from "cors";
 import helmet from "helmet";
@@ -26,6 +27,10 @@ import { correlationId } from "./common/middleware/correlation-id.js";
 
 const app = express();
 const staging = process.env.VEDAPI_STAGING === "true";
+const production =
+  !staging && process.env.VEDAPI_SITE_MODE
+    ? productionConfig(process.env)
+    : null;
 const channels = signupOptions();
 if (
   !channels.emailVerification &&
@@ -60,8 +65,9 @@ app.use("/api", (_req, res, next) => {
   next();
 });
 
+if (production) app.use(siteAccess(production));
 app.get("/api/health", async (_req, res) => {
-  if (staging) {
+  if (staging || production) {
     try {
       await prisma.user.count({ take: 1 });
     } catch {
@@ -96,6 +102,7 @@ app.use("/api/reception", receptionRoutes);
 app.use("/api/home-visits", homeVisitRoutes);
 
 if (staging) stagingWeb(app);
+if (production) productionWeb(app, production);
 
 app.use((_req, res) => {
   res.status(404).json({ error: "Not Found" });

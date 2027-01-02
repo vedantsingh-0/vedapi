@@ -1,0 +1,13 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "buildCommand": "npm run db:generate -w apps/api && npm run build:web && npm run build:api"
+  },
+  "deploy": {
+    "startCommand": "npm run start:production -w apps/api",
+    "healthcheckPath": "/api/health",
+    "multiRegionConfig": {
+      "asia-southeast1-eqsg3a": { "numReplicas": 1 }
+    }
+  }
+}
