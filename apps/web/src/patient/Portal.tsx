@@ -16,6 +16,7 @@ import {
   Navigation,
   Gift,
   RefreshCw,
+  Repeat2,
   ArrowLeftRight,
   UserRound,
   X,
@@ -31,6 +32,7 @@ import { Avatar, Calendar, Modal } from "@/workspace/ui";
 import { dayKey, formatDay, shortDate } from "@/workspace/model";
 import BookingForm from "@/visits/BookingForm";
 import { Addresses } from "./Addresses";
+import { Rebook } from "./Rebook";
 import { Detail, NextVisit, VisitRows, Visits } from "./Visits";
 import { dateOf, divide, start, closed } from "./model";
 import type { PatientGateway } from "./gateway";
@@ -57,20 +59,24 @@ type Props = {
   calls?: CallGateway;
   tracking?: Tracking;
 };
-function Overview({
+export function Overview({
   visits,
   now,
   name,
   open,
+  rebook,
   go,
 }: {
   visits: Visit[];
   now: number;
   name: string;
   open: (v: Visit) => void;
+  rebook: (v: Visit) => void;
   go: (page: Page, visit?: Visit) => void;
 }) {
   const { completed } = divide(visits, now);
+  const latest = completed[0];
+  const affected = visits.filter(v=>v.holiday).length;
   const [selected, select] = useState("");
   const today = dayKey(now),
     date = selected || today;
@@ -89,6 +95,12 @@ function Overview({
               <CalendarPlus />
               Book a visit
             </button>
+            {latest && (
+              <button className="ws-secondary" onClick={() => rebook(latest)}>
+                <Repeat2 />
+                Rebook
+              </button>
+            )}
             <button className="ws-secondary" onClick={() => go("call")}>
               <PhoneCall />
               Book a call
@@ -103,6 +115,11 @@ function Overview({
           open={() => go("tracking", trip)}
         />
       )}
+      {affected > 0 && <div className="ws-alert" role="status">
+        <strong>Physiotherapist on holiday</strong>
+        <p>{affected} affected {affected===1?"visit":"visits"}. Please wait for a replacement to be confirmed.</p>
+        <button className="ws-link" onClick={()=>go("appointments")}>View appointments</button>
+      </div>}
       <div className="pt-grid">
         <NextVisit
           visits={visits}
@@ -148,6 +165,7 @@ function Overview({
           </div>
           <VisitRows
             visits={completed.slice(0, 3)}
+            rebook={rebook}
             open={open}
             empty="Your completed visits and session notes will appear here."
           />
@@ -196,6 +214,7 @@ export function PatientPortal({
   const [mobile, setMobile] = useState(false);
   const [compact, setCompact] = useState(false);
   const [selected, setSelected] = useState("");
+  const [repeat, setRepeat] = useState<Visit | null>(null);
   const [detailPage, setDetailPage] = useState<Page>("overview");
   const [confirm, setConfirm] = useState<"cancel" | "exit" | null>(null);
   const [saving, setSaving] = useState(false);
@@ -280,6 +299,11 @@ export function PatientPortal({
           },
     );
   }
+  const rebook = (v: Visit) => {
+    setSelected("");
+    setMessage("");
+    setRepeat(v);
+  };
   const open = (v: Visit) => {
     setDetailPage(page);
     setSelected(v.bookingId);
@@ -594,6 +618,7 @@ export function PatientPortal({
               visits={visits}
               now={now}
               open={open}
+              rebook={rebook}
               notes={page === "notes"}
               book={() => go("book")}
             />
@@ -603,11 +628,32 @@ export function PatientPortal({
               visits={visits}
               now={now}
               open={open}
+              rebook={rebook}
               go={go}
             />
           )}
         </main>
       </div>
+      {repeat && (
+        <Rebook
+          key={repeat.bookingId}
+          visit={repeat}
+          gateway={gateway}
+          close={() => setRepeat(null)}
+          newVisit={() => {
+            setRepeat(null);
+            go("book", repeat);
+          }}
+          booked={(count) => {
+            setRepeat(null);
+            go("appointments");
+            setMessage(count === 1
+              ? "Request sent. Waiting for your physiotherapist to accept."
+              : count + " requests sent. Your physiotherapist needs to accept each visit.");
+            void load();
+          }}
+        />
+      )}
       {detail && !confirm && (
         <Detail
           key={detail.bookingId}
@@ -616,7 +662,7 @@ export function PatientPortal({
           gateway={gateway}
           close={() => setSelected("")}
           cancel={() => setConfirm("cancel")}
-          book={() => go("book", detail)}
+          book={() => rebook(detail)}
         />
       )}
       {confirm === "cancel" && detail && (

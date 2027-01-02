@@ -35,6 +35,7 @@ export type ProviderResults = {
   alternatives?: Provider[];
 };
 export interface Visit {
+  holiday?: boolean;
   type?: "Home" | "Clinic";
   bookingId: string;
   status: string;

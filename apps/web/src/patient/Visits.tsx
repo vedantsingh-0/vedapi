@@ -24,7 +24,7 @@ import {
 import { addressText, type PatientGateway } from "./gateway";
 import {
   canCancel,
-  closed,
+  canRebook,
   dateOf,
   divide,
   homeSteps,
@@ -38,8 +38,9 @@ export function Status({ visit }: { visit: Visit }) {
   const late = useRunningLate(
     visit.status,
     start(visit),
-    visit.type !== "Clinic",
+    visit.type !== "Clinic" && !visit.holiday,
   );
+  if (visit.holiday) return <span className="ws-status s-LATE">On holiday</span>;
   return (
     <span className={"ws-status s-" + (late ? "LATE" : visit.status)}>
       {late ? "Running late" : visitStatus(visit.status)}
@@ -49,11 +50,13 @@ export function Status({ visit }: { visit: Visit }) {
 export function VisitRows({
   visits,
   open,
+  rebook,
   empty,
   notes = false,
 }: {
   visits: Visit[];
   open: (v: Visit) => void;
+  rebook?: (v: Visit) => void;
   empty: string;
   notes?: boolean;
 }) {
@@ -64,7 +67,8 @@ export function VisitRows({
         const date = dateOf(v),
           b = v.booking;
         return (
-          <button className="pt-row" key={v.bookingId} onClick={() => open(v)}>
+          <div className="pt-row-wrap" key={v.bookingId}>
+          <button className="pt-row" onClick={() => open(v)}>
             <span className="pt-date">
               <strong>{Number(date.slice(-2))}</strong>
               {formatDay(date, { month: "short" })}
@@ -89,6 +93,13 @@ export function VisitRows({
             )}
             <ChevronRight className="pt-arrow" />
           </button>
+          {rebook && !notes && canRebook(v) && (
+            <button className="ws-secondary pt-rebook" onClick={() => rebook(v)}
+              aria-label={"Rebook " + b.service.name + " with " + b.physiotherapist.displayName + " on " + formatDay(date)}>
+              Rebook
+            </button>
+          )}
+          </div>
         );
       })}
     </div>
@@ -98,12 +109,14 @@ export function Visits({
   visits,
   now,
   open,
+  rebook,
   notes = false,
   book,
 }: {
   visits: Visit[];
   now: number;
   open: (v: Visit) => void;
+  rebook: (v: Visit) => void;
   notes?: boolean;
   book: () => void;
 }) {
@@ -170,6 +183,7 @@ export function Visits({
         <VisitRows
           visits={list.slice((current - 1) * 10, current * 10)}
           open={open}
+          rebook={rebook}
           notes={notes}
           empty={
             query.trim()
@@ -315,7 +329,10 @@ export function Detail({
           Visit updates
         </button>
       )}
-      {!clinic && step >= 0 && (
+      {visit.holiday && <div className="ws-alert" role="status">
+        Your physiotherapist is on holiday on this date. A replacement is needed. Please wait for confirmation.
+      </div>}
+      {!visit.holiday && !clinic && step >= 0 && (
         <ol className="pt-steps" aria-label="Visit progress">
           {homeSteps.map((s, i) => (
             <li
@@ -329,7 +346,7 @@ export function Detail({
           ))}
         </ol>
       )}
-      {step === 0 && !clinic && (
+      {!visit.holiday && step === 0 && !clinic && (
         <p className="ws-muted">
           Your therapist still needs to accept this request.
         </p>
@@ -338,9 +355,9 @@ export function Detail({
         <Notes visit={visit} gateway={gateway} />
       )}
       <div className="ws-actions">
-        {closed(visit) && (
+        {canRebook(visit) && (
           <button className="ws-button" onClick={book}>
-            Book again <ArrowRight />
+            Rebook
           </button>
         )}
         {canCancel(visit) && (
@@ -415,6 +432,7 @@ export function NextVisit({
                   : "Home visit"}
             </p>
           </div>
+          {next.holiday && <p className="ws-alert">Replacement needed. Please wait for confirmation.</p>}
           <button className="ws-secondary" onClick={() => open(next)}>
             View appointment <ArrowRight />
           </button>

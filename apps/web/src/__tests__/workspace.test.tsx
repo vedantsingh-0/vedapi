@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   appointments,
+  markHolidayVisits,
   actions,
   daysInGrid,
   dayKey,
@@ -53,6 +54,13 @@ const assigned: AssignedHomeVisit = {
 const visits = appointments([clinic, home], [assigned], []);
 afterEach(() => vi.unstubAllGlobals());
 describe("Therapist workspace", () => {
+  it("blocks actions for holiday slots in IST without hiding completed visits", () => {
+    const [a,b,c] = markHolidayVisits([...visits,{ ...visits[0], status:"COMPLETED" }], ["2027-01-01"]);
+    expect([a.status,b.status,c.status]).toEqual(["HOLIDAY","HOLIDAY","COMPLETED"]);
+    expect(actions(a)).toEqual([]);
+    expect(writable(a)).toBe(false);
+    expect(renderToStaticMarkup(<VisitList visits={[a]} open={vi.fn()} />)).toContain("Awaiting reassignment");
+  });
   it("groups by IST and shows the correct date when a visit crosses the UTC year boundary", () => {
     expect(dayKey(home.scheduledStart)).toBe("2027-01-01");
     expect(shift("2027-01-01", -1)).toBe("2026-12-31");
@@ -115,6 +123,7 @@ describe("Therapist workspace", () => {
   });
   it("loads every page and preserves appointments when a different feed fails", async () => {
     const fetch = vi.fn(async (url: string) => {
+      if (url.includes("holidays")) return Response.json({holidays:[]});
       if (url.includes("home-visits"))
         return new Response("{}", { status: 503 });
       if (url.includes("requests"))
@@ -130,6 +139,6 @@ describe("Therapist workspace", () => {
     expect(data.visits).toHaveLength(2);
     expect(data.visits[0].homeVisitId).toBeUndefined();
     expect(actions(data.visits[0])).toEqual([]);
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(5);
   });
 });

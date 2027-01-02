@@ -37,6 +37,7 @@ export interface Schedule {
   errors: string[];
 }
 export const statuses: Record<string, string> = {
+  HOLIDAY: "Holiday · Awaiting reassignment",
   REQUESTED: "Requested",
   ASSIGNED: "New request",
   ACCEPTED: "Confirmed",
@@ -55,7 +56,12 @@ export const pending = (v: Appointment) =>
   v.status === "REQUESTED" || v.status === "ASSIGNED";
 export const inactive = (v: Appointment) =>
   ["CANCELLED", "DECLINED", "EXPIRED", "NO_SHOW"].includes(v.status);
-export const writable = (v: Appointment) =>
+export function markHolidayVisits(visits: Appointment[], dates: string[]) {
+  const holidays = new Set(dates);
+  return visits.map(v => holidays.has(dayKey(v.start)) && !inactive(v) && v.status !== "COMPLETED"
+    ? { ...v, status: "HOLIDAY" } : v);
+}
+export const writable = (v: Appointment) => v.status !== "HOLIDAY" &&
   ["REQUESTED", "ACCEPTED", "CONFIRMED", "COMPLETED"].includes(v.bookingStatus);
 export const displayName = (p: SchedulePatient) =>
   [p.firstName, p.lastName].filter(Boolean).join(" ").trim() || "Patient";
@@ -68,6 +74,7 @@ export const initials = (name: string) =>
     .join("")
     .toUpperCase();
 export function actions(v: Appointment, pastStart = false) {
+  if (v.status === "HOLIDAY") return [];
   if (v.homeVisitId) return availableHomeVisitActions(v.status, pastStart);
   if (v.type === "Clinic" && v.status === "REQUESTED")
     return [

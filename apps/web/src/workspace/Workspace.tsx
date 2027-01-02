@@ -39,6 +39,7 @@ import { Avatar, Modal, SearchBox, VisitList } from "./ui";
 import { Directory, Profile } from "./Directory";
 import { VisitDetails } from "./VisitDetails";
 import Today from "./Today";
+import { HolidayButton } from "./Holiday";
 import Availability from "./Availability";
 import { SetupReminder } from "./VisitSetup";
 import "./workspace.css";
@@ -335,10 +336,10 @@ export function Workspace({
             </div>
           )}
           {section === "Dashboard" && !demo && (
-            <SetupReminder
-              gateway={gateway}
-              open={() => navigate("Availability")}
-            />
+            <>
+              <HolidayButton today={today} visits={data.visits} refresh={() => void load(true)} />
+              <SetupReminder gateway={gateway} open={() => navigate("Availability")} />
+            </>
           )}
           {section === "Dashboard" && trip && (
             <TripBanner
@@ -389,7 +390,7 @@ export function Workspace({
             <div className="ws-empty" role="status">
               Loading appointments…
             </div>
-          ) : data.errors.length === 3 ? (
+          ) : data.errors.length >= 3 && !data.visits.length ? (
             <div className="ws-empty">Your schedule is unavailable.</div>
           ) : section === "Dashboard" || section === "Schedule" ? (
             <Today

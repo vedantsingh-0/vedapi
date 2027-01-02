@@ -50,6 +50,7 @@ function Greeting({
     visits.find((v) => v.status === "IN_SESSION") ??
     visits.find(
       (v) =>
+        v.status !== "HOLIDAY" &&
         !inactive(v) &&
         !pending(v) &&
         v.status !== "COMPLETED" &&

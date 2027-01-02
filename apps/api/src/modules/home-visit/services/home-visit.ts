@@ -1,3 +1,4 @@
+import { guardVisit, lockProvider } from "../../availability/services/holidays.js";
 import {clearPoint} from "../../tracking/routes.js";
 import { indiaDay, indiaTime } from "../../availability/services/india-time.js";
 import { prisma } from "../../../db.js";
@@ -134,6 +135,7 @@ export async function acceptHomeVisit(
 
   // 8. Perform acceptance in a transaction
   const result = await prisma.$transaction(async (tx) => {
+    await guardVisit(tx, bookingId, physiotherapistId);
     // Double-check status hasn't changed (race condition protection)
     const currentHomeVisit = await tx.homeVisit.findUnique({
       where: { bookingId },
@@ -264,6 +266,7 @@ export async function markHomeVisitOnTheWay(
 
   // 6. Perform the transition in a transaction
   const result = await prisma.$transaction(async (tx) => {
+    await guardVisit(tx, bookingId, physiotherapistId);
     const onTheWayAt = new Date();
     const { count } = await tx.homeVisit.updateMany({
       where: { bookingId, status: "ACCEPTED", booking: { status: "CONFIRMED", physiotherapistId } },
@@ -355,6 +358,7 @@ export async function markHomeVisitArrived(
 
   // 6. Perform the transition in a transaction
   const result = await prisma.$transaction(async (tx) => {
+    await guardVisit(tx, bookingId, physiotherapistId);
     const arrivedAt = new Date();
     const { count } = await tx.homeVisit.updateMany({
       where: { bookingId, status: "ON_THE_WAY", booking: { status: "CONFIRMED", physiotherapistId } },
@@ -441,6 +445,7 @@ export async function startHomeVisitSession(
   validateHomeVisitTransition(from, "IN_SESSION");
 
   const result = await prisma.$transaction(async (tx) => {
+    await guardVisit(tx, bookingId, physiotherapistId);
     // Compare and update together: competing start/travel requests cannot both win.
     const sessionStartAt = new Date();
     const { count } = await tx.homeVisit.updateMany({
@@ -647,6 +652,7 @@ export async function markHomeVisitNoShow(
   const expected = { status: "CONFIRMED" as const, physiotherapistId, scheduledStart: booking.scheduledStart };
   const changed = () => ApiError.conflict("STATUS_CHANGED", "Visit changed. Refresh before marking it missed.");
   await prisma.$transaction(async (tx) => {
+    await guardVisit(tx, bookingId, physiotherapistId);
     // A concurrent start, cancellation, reassignment or reschedule must not be overwritten.
     const visit = await tx.homeVisit.updateMany({
       where: { id: homeVisit.id, bookingId, status: from, sessionStartAt: null, booking: expected },
@@ -764,6 +770,11 @@ export async function cancelHomeVisit(
 
   // 6. Perform the cancellation in a transaction
   const result = await prisma.$transaction(async (tx) => {
+    await lockProvider(tx, booking.physiotherapistId);
+    if (!await tx.booking.findFirst({
+      where: { id: bookingId, physiotherapistId: booking.physiotherapistId },
+      select: { id: true },
+    })) throw ApiError.conflict("ASSIGNMENT_CHANGED", "The visit was reassigned. Refresh and try again.");
     // Double-check status hasn't changed (race condition protection)
     const currentHomeVisit = await tx.homeVisit.findUnique({
       where: { bookingId },

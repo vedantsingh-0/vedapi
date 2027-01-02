@@ -1,3 +1,4 @@
+import { previewRebook, requestRebook } from "./rebook";
 import * as visits from "@/visits/api";
 import { api } from "@/api/client";
 import { live, pages } from "@/workspace/gateway";
@@ -12,6 +13,8 @@ export interface PatientGateway {
   findProviders: typeof visits.findProviders;
   availableTimes?: (selection: visits.Selection) => string[];
   requestVisit: typeof visits.requestVisit;
+  previewRebook: typeof previewRebook;
+  requestRebook: typeof requestRebook;
   cancelVisit: typeof visits.cancelVisit;
   notes: typeof live.notes;
   appointments: () => Promise<Visit[]>;
@@ -50,9 +53,11 @@ const addressPath = (pid: string, id: string) =>
   "/api/patients/" + pid + "/addresses/" + id;
 export const patientAPI: PatientGateway = {
   ...visits,
+  previewRebook,
+  requestRebook,
   notes: live.notes,
   async appointments() {
-    const [home, all] = await Promise.all([
+    const [home, all, holidays] = await Promise.all([
       pages(async (page) => {
         const { homeVisits, totalPages } = await visits.getVisits(page);
         return { rows: homeVisits, totalPages };
@@ -64,8 +69,10 @@ export const patientAPI: PatientGateway = {
         }>("/api/bookings/me?limit=100&page=" + page);
         return { rows: bookings, totalPages };
       }),
+      api.get<{ bookingIds: string[] }>("/api/bookings/holidays"),
     ]);
-    return combine(home, all);
+    const ids = new Set(holidays.bookingIds);
+    return combine(home, all).map(v => ids.has(v.bookingId) ? { ...v, holiday:true } : v);
   },
   async makeDefault(pid, id) {
     await api.post(addressPath(pid, id) + "/default", {});

@@ -1,0 +1,69 @@
+.ad-holidays {
+  border: 1px solid #e5d6b6;
+  border-radius: 1rem;
+  background: #fffaf0;
+  color: #594525;
+  padding: 0.85rem 1.1rem;
+  overflow-wrap: anywhere;
+}
+.ad-holidays .ad-holiday-toggle,
+.ad-holiday-options,
+.ad-holiday-visit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.ad-holidays .ad-holiday-toggle {
+  background: none;
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  color: #67451a;
+  padding: 0.3rem 0;
+  font-weight: 600;
+}
+.ad-holiday-toggle span {
+  flex: 1;
+}
+.ad-holidays article {
+  border-top: 1px solid #e5d6b6;
+  margin-top: 0.85rem;
+}
+.ad-holidays h3 {
+  font-size: 1rem;
+  margin: 1rem 0 0.6rem;
+}
+.ad-holidays p {
+  margin: 0.6rem 0;
+}
+.ad-holiday-visit {
+  justify-content: space-between;
+  padding: 0.7rem 0;
+  color: #133e35;
+}
+.ad-holiday-visit small {
+  display: block;
+  margin-top: 0.25rem;
+  color: #405b54;
+}
+.ad-holiday-options select {
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.65rem;
+  max-width: 100%;
+  color: #143d35;
+  background: #fff;
+  border: 1px solid #b7c8c1;
+}
+.ad-holidays .ad-holiday-assign {
+  background: #0b614a;
+  color: #fff;
+  padding: 0.65rem 1rem;
+  border-radius: 0.6rem;
+}
+.ad-holidays button:disabled {
+  opacity: 0.5;
+}
+.ad-holiday-options small {
+  flex-basis: 100%;
+}

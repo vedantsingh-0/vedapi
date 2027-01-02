@@ -6,6 +6,8 @@ export const closed = (v: Visit) =>
   ["CANCELLED", "COMPLETED", "NO_SHOW", "DECLINED", "EXPIRED"].includes(
     v.status,
   );
+export const canRebook = (v: Visit, now = Date.now()) =>
+  v.status === "COMPLETED" || (closed(v) && Date.parse(start(v)) < now);
 export const canCancel = (v: Visit) =>
   v.type === "Clinic"
     ? ["REQUESTED", "ACCEPTED", "CONFIRMED"].includes(v.status)

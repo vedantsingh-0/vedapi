@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { combine } from "@/patient/gateway";
+import { combine, patientAPI } from "@/patient/gateway";
+import { Overview } from "@/patient/Portal";
 import { canCancel, divide, stepOf, dateOf } from "@/patient/model";
 import { isRunningLate } from "@/visits/useRunningLate";
-import { Status, VisitRows } from "@/patient/Visits";
+import { Detail, Status, VisitRows } from "@/patient/Visits";
 import { dashboardFor, signInRole } from "@/auth/roles";
 import { callTime, halfHours, visitPrice, clinicPrice } from "@/intro/api";
 import { distance, formatDistance } from "@/tracking/api";
@@ -36,6 +37,57 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("Patient dashboard", () => {
+  it("shows the holiday instead of a false confirmation or delay, then shows the replacement", () => {
+    const visit = { ...home, status:"ACCEPTED", holiday:true };
+    const html = renderToStaticMarkup(<Status visit={visit}/>);
+    expect(html).toContain("On holiday");
+    expect(html).not.toContain("Running late");
+    expect(html).not.toContain("Confirmed");
+    const updated = { ...visit, holiday:false, status:"ASSIGNED", booking:{ ...booking,
+      physiotherapist:{id:"replacement",displayName:"New provider"} } };
+    const replacement = renderToStaticMarkup(<VisitRows visits={[updated]} open={vi.fn()} empty="None" />);
+    expect(replacement).toContain("New provider");
+    expect(replacement).toContain("Awaiting confirmation");
+    expect(replacement).not.toContain("On holiday");
+  });
+  it("offers Rebook for completed visits and other closed past visits, not active visits or notes", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-01-02T00:00:00Z"));
+    const rows = (status: string, notes = false) => renderToStaticMarkup(
+      <VisitRows visits={[{ ...home, status }]} open={vi.fn()} rebook={vi.fn()} empty="None" notes={notes} />,
+    );
+    expect(rows("COMPLETED")).toContain('aria-label="Rebook Knee visit');
+    expect(rows("CANCELLED")).toContain('aria-label="Rebook Knee visit');
+    expect(rows("ON_THE_WAY")).not.toContain("Rebook");
+    expect(rows("COMPLETED", true)).not.toContain("Rebook");
+  });
+  it("shows Rebook immediately in history, details and the dashboard for a visit completed early", () => {
+    vi.useFakeTimers();
+    const now = Date.parse("2027-01-02T05:00:00Z");
+    vi.setSystemTime(now);
+    const visit = {
+      ...home, status: "COMPLETED",
+      booking: { ...booking, scheduledStart: "2027-01-03T05:30:00Z" },
+    };
+    const actions = { open: vi.fn(), rebook: vi.fn() };
+    const rows = (status: string) => renderToStaticMarkup(
+      <VisitRows visits={[{ ...visit, status }]} {...actions} empty="None" />,
+    );
+    expect(rows("COMPLETED")).toContain('aria-label="Rebook Knee visit');
+    expect(rows("CANCELLED")).not.toContain("Rebook");
+    expect(rows("ACCEPTED")).not.toContain("Rebook");
+    const details = renderToStaticMarkup(
+      <Detail visit={visit} gateway={patientAPI} book={vi.fn()} close={vi.fn()} cancel={vi.fn()} track={vi.fn()} />,
+    );
+    expect(details).toContain(">Rebook</button>");
+    const hero = (visits: typeof visit[]) => renderToStaticMarkup(
+      <Overview visits={visits} now={now} name="Patient" {...actions} go={vi.fn()} />,
+    ).split("</section>")[0];
+    expect(hero([visit])).toContain(">Rebook</button>");
+    expect(hero([])).not.toContain("Rebook");
+    expect(hero([{ ...visit, status: "ACCEPTED" }])).not.toContain("Rebook");
+    expect(actions.rebook).not.toHaveBeenCalled();
+  });
   it("uses the home lifecycle once and includes clinic appointments in time order", () => {
     const visits = combine([home], [booking, clinic]);
     expect(visits.map((v) => v.status)).toEqual(["CONFIRMED", "ON_THE_WAY"]);

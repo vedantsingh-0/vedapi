@@ -1,3 +1,5 @@
+import { patientHolidays } from "../../availability/services/holidays.js";
+import rebook from "./rebook.js";
 import { Router } from "express";
 import {
   createBookingController,
@@ -32,6 +34,15 @@ const router = Router();
 router.use(authenticate);
 
 // Patient booking routes
+router.use(rebook);
+router.get("/holidays", authorize("PATIENT"), async (req, res, next) => {
+  try {
+    const bookingIds = await patientHolidays(req.user!.sub);
+    res.set("Cache-Control", "private, no-store").json({ bookingIds });
+  } catch (e) {
+    next(e);
+  }
+});
 router.post("/", validate(createBookingSchema), createBookingController);
 router.get("/me", validate(listBookingsQuerySchema), getMyBookingsController);
 // Physiotherapist list routes MUST be registered before "/:id": otherwise

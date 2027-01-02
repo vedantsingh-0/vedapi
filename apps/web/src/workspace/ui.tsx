@@ -101,7 +101,7 @@ export function SearchBox({
 export function VisitStatus({ visit }: { visit: Appointment }) {
   const late = useRunningLate(visit.status, visit.start, visit.type === "Home");
   return (
-    <span className={"ws-status s-" + (late ? "LATE" : visit.status)}>
+    <span className={"ws-status s-" + (late || visit.status === "HOLIDAY" ? "LATE" : visit.status)}>
       {late
         ? "Running late"
         : (statuses[visit.status] ?? visit.status.replace(/_/g, " "))}
