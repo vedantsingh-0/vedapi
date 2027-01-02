@@ -18,7 +18,7 @@ import type {
 } from "../schemas/patient.js";
 
 /**
- * Booking statuses that establish a legitimate independent-physiotherapist ↔
+ * Booking statuses that establish a legitimate physiotherapist ↔
  * patient relationship for record access. Single source of truth used by BOTH
  * ensurePatientAccess() (single-record) and listPatients() (list scoping) so the
  * two paths cannot drift apart.
@@ -100,6 +100,14 @@ async function getPatientWithAddresses(patientId: string): Promise<PatientWithAd
   };
 }
 
+function clinicianLink(userId: string, clinicId: string | null) {
+  return {
+    physiotherapist: { userId },
+    status: { in: LINKED_BOOKING_STATUSES },
+    ...(clinicId ? { clinicId } : {}),
+  };
+}
+
 async function ensurePatientAccess(
   reqUser: { sub: string; role: string; clinicId: string | null },
   patient: PatientWithAddresses,
@@ -121,31 +129,11 @@ async function ensurePatientAccess(
   }
 
   if (role === "PHYSIOTHERAPIST") {
-    // Clinic-affiliated physiotherapist: strict clinic scoping.
-    if (clinicId) {
-      if (patient.clinicId !== clinicId) {
-        throw ApiError.forbidden("FORBIDDEN", "Patient not in your clinic");
-      }
-      return;
+    if (clinicId && patient.clinicId !== clinicId) {
+      throw ApiError.forbidden("FORBIDDEN", "Patient not in your clinic");
     }
-
-    // Independent physiotherapist (clinicId === null): access is permitted ONLY
-    // when an existing booking links this physiotherapist to the patient.
-    // A null clinicId must NEVER grant broad patient access.
-    const physiotherapist = await prisma.physiotherapist.findUnique({
-      where: { userId },
-      select: { id: true },
-    });
-    if (!physiotherapist) {
-      throw ApiError.forbidden("FORBIDDEN", "Physiotherapist profile not found");
-    }
-
     const linkedBooking = await prisma.booking.findFirst({
-      where: {
-        physiotherapistId: physiotherapist.id,
-        patientId: patient.id,
-        status: { in: LINKED_BOOKING_STATUSES },
-      },
+      where: { patientId: patient.id, ...clinicianLink(userId, clinicId) },
       select: { id: true },
     });
     if (!linkedBooking) {
@@ -427,33 +415,13 @@ export async function listPatients(
   if (reqUser.role === "PATIENT") {
     where.userId = reqUser.sub;
   } else if (reqUser.role === "CLINIC_ADMIN" || reqUser.role === "RECEPTIONIST") {
+    if (!reqUser.clinicId) {
+      throw ApiError.forbidden("FORBIDDEN", "Clinic membership required");
+    }
     where.clinicId = reqUser.clinicId;
   } else if (reqUser.role === "PHYSIOTHERAPIST") {
-    if (reqUser.clinicId) {
-      // Clinic-affiliated physiotherapist: clinic-scoped only.
-      where.clinicId = reqUser.clinicId;
-    } else {
-      // Independent physiotherapist (clinicId === null): only patients linked
-      // to this physiotherapist through an existing booking. Never leave the
-      // query unfiltered because the caller has no clinic.
-      const physiotherapist = await prisma.physiotherapist.findUnique({
-        where: { userId: reqUser.sub },
-        select: { id: true },
-      });
-      const linkedPatientIds = physiotherapist
-        ? (
-            await prisma.booking.findMany({
-              where: {
-                physiotherapistId: physiotherapist.id,
-                status: { in: LINKED_BOOKING_STATUSES },
-              },
-              select: { patientId: true },
-              distinct: ["patientId"],
-            })
-          ).map((b) => b.patientId)
-        : [];
-      where.id = { in: linkedPatientIds };
-    }
+    if (reqUser.clinicId) where.clinicId = reqUser.clinicId;
+    where.bookings = { some: clinicianLink(reqUser.sub, reqUser.clinicId) };
   } else {
     // PLATFORM_ADMIN (and any other role): an unrestricted patient list requires
     // audit logging, which is not yet implemented. Deny until then so a role
