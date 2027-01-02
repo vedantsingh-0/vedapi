@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { AuthContext } from "@/auth/useAuth";
 import type { AuthUser } from "@/auth/context";
-import { commissionCsv } from "@/admin/Commissions";
+import { commissionCsv } from "@/admin/commissionCsv";
 import { CallRow } from "@/admin/Reception";
 import AdminPage from "@/pages/AdminPage";
 import { BookingItem } from "@/admin/Operations";

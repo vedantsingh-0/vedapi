@@ -1,32 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ChevronDown, Download } from "lucide-react";
 import { api, ApiError } from "@/api/client";
-import { dateLabel, time, visitName, type Booking } from "./schedule";
+import { dateLabel, time, visitName } from "./schedule";
+import { commissionCsv, type Entry, type Visit } from "./commissionCsv";
 import "./commissions.css";
 
-type Entry = {
-  version: number;
-  kind: "FEE" | "PAYMENT" | "REVERSAL";
-  amountPaise: number;
-  actorId: string;
-  method: string | null;
-  reference: string | null;
-  reason: string | null;
-  reverses: number | null;
-  createdAt: string;
-};
-type Visit = Pick<
-  Booking,
-  "id" | "status" | "scheduledStart" | "physiotherapist" | "visitType"
-> & {
-  patientId: string;
-  fee: number | null;
-  commission?: number | null;
-  paid?: number;
-  due?: number | null;
-  entries?: Entry[];
-  version: number;
-};
 type Result = { items: Visit[]; more: boolean };
 const format = new Intl.NumberFormat("en-IN", {
   style: "currency",
@@ -44,41 +22,6 @@ const endpoint = "/api/visit-fees";
 function amount(value: string) {
   const [whole, fraction = ""] = value.split(".");
   return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-}
-function csvCell(value: string) {
-  // Quotes alone do not prevent Excel from evaluating formulas.
-  const text = /^[\s\u0000-\u001f]*[=+@-]/.test(value) ? "'" + value : value;
-  return '"' + text.replace(/"/g, '""') + '"';
-}
-export function commissionCsv(items: Visit[]) {
-  const rows = [
-    [
-      "Visit date (IST)",
-      "Booking ID",
-      "Patient ID",
-      "Physiotherapist",
-      "Final fee (INR)",
-      "Vedapi 20% (INR)",
-      "Received (INR)",
-      "Due (INR)",
-      "Status",
-    ],
-  ];
-  const value = (x?: number | null) => (x == null ? "" : (x / 100).toFixed(2));
-  for (const visit of items) {
-    rows.push([
-      dateLabel(visit.scheduledStart),
-      visit.id,
-      visit.patientId,
-      visit.physiotherapist.displayName,
-      value(visit.fee),
-      value(visit.commission),
-      value(visit.paid),
-      value(visit.due),
-      visit.fee == null ? "Fee pending" : visit.due === 0 ? "Paid" : "Due",
-    ]);
-  }
-  return "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
 }
 function VisitRow({
   visit,
