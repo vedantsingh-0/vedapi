@@ -1,6 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import {
+import type {
   CreateServiceInput,
   UpdateServiceInput,
   ListServicesQuery,
@@ -37,13 +38,6 @@ async function getServiceById(id: string): Promise<ServiceOutput | null> {
   return service;
 }
 
-async function getServiceBySlug(slug: string): Promise<ServiceOutput | null> {
-  const service = await prisma.service.findUnique({
-    where: { slug },
-  });
-  return service;
-}
-
 export async function listServices(query: ListServicesQuery): Promise<{
   services: ServiceOutput[];
   total: number;
@@ -51,7 +45,7 @@ export async function listServices(query: ListServicesQuery): Promise<{
   limit: number;
   totalPages: number;
 }> {
-  const where: any = {};
+  const where: Prisma.ServiceWhereInput = {};
 
   if (query.visitType) {
     where.visitType = query.visitType;
@@ -92,15 +86,27 @@ export async function getService(id: string): Promise<ServiceOutput> {
   return service;
 }
 
-export async function createService(input: CreateServiceInput): Promise<ServiceOutput> {
-  const existingByName = await prisma.service.findUnique({ where: { name: input.name } });
+export async function createService(
+  input: CreateServiceInput,
+): Promise<ServiceOutput> {
+  const existingByName = await prisma.service.findUnique({
+    where: { name: input.name },
+  });
   if (existingByName) {
-    throw ApiError.conflict("SERVICE_NAME_EXISTS", "Service with this name already exists");
+    throw ApiError.conflict(
+      "SERVICE_NAME_EXISTS",
+      "Service with this name already exists",
+    );
   }
 
-  const existingBySlug = await prisma.service.findUnique({ where: { slug: input.slug } });
+  const existingBySlug = await prisma.service.findUnique({
+    where: { slug: input.slug },
+  });
   if (existingBySlug) {
-    throw ApiError.conflict("SERVICE_SLUG_EXISTS", "Service with this slug already exists");
+    throw ApiError.conflict(
+      "SERVICE_SLUG_EXISTS",
+      "Service with this slug already exists",
+    );
   }
 
   const service = await prisma.service.create({
@@ -116,23 +122,36 @@ export async function createService(input: CreateServiceInput): Promise<ServiceO
   return service;
 }
 
-export async function updateService(id: string, input: UpdateServiceInput): Promise<ServiceOutput> {
+export async function updateService(
+  id: string,
+  input: UpdateServiceInput,
+): Promise<ServiceOutput> {
   const service = await getServiceById(id);
   if (!service) {
     throw ApiError.notFound("SERVICE_NOT_FOUND", "Service not found");
   }
 
   if (input.name && input.name !== service.name) {
-    const existingByName = await prisma.service.findUnique({ where: { name: input.name } });
+    const existingByName = await prisma.service.findUnique({
+      where: { name: input.name },
+    });
     if (existingByName) {
-      throw ApiError.conflict("SERVICE_NAME_EXISTS", "Service with this name already exists");
+      throw ApiError.conflict(
+        "SERVICE_NAME_EXISTS",
+        "Service with this name already exists",
+      );
     }
   }
 
   if (input.slug && input.slug !== service.slug) {
-    const existingBySlug = await prisma.service.findUnique({ where: { slug: input.slug } });
+    const existingBySlug = await prisma.service.findUnique({
+      where: { slug: input.slug },
+    });
     if (existingBySlug) {
-      throw ApiError.conflict("SERVICE_SLUG_EXISTS", "Service with this slug already exists");
+      throw ApiError.conflict(
+        "SERVICE_SLUG_EXISTS",
+        "Service with this slug already exists",
+      );
     }
   }
 
@@ -150,26 +169,43 @@ export async function updateService(id: string, input: UpdateServiceInput): Prom
   return updated;
 }
 
-async function getPhysiotherapistIdFromUser(reqUser: { sub: string; role: string; clinicId: string | null }): Promise<string> {
+async function getPhysiotherapistIdFromUser(reqUser: {
+  sub: string;
+  role: string;
+  clinicId: string | null;
+}): Promise<string> {
   if (reqUser.role !== "PHYSIOTHERAPIST") {
-    throw ApiError.forbidden("FORBIDDEN", "Only physiotherapists can manage their services");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Only physiotherapists can manage their services",
+    );
   }
 
   const physiotherapist = await prisma.physiotherapist.findUnique({
-    where: { userId: reqUser.sub },
+    where: {
+      userId: reqUser.sub,
+      isActive: true,
+      verificationStatus: "VERIFIED",
+      user: { accountStatus: "ACTIVE" },
+    },
     select: { id: true },
   });
 
   if (!physiotherapist) {
-    throw ApiError.notFound("PHYSIOTHERAPIST_NOT_FOUND", "Physiotherapist profile not found");
+    throw ApiError.notFound(
+      "PHYSIOTHERAPIST_NOT_FOUND",
+      "Physiotherapist profile not found",
+    );
   }
 
   return physiotherapist.id;
 }
 
-export async function getMyServices(
-  reqUser: { sub: string; role: string; clinicId: string | null }
-): Promise<PhysiotherapistServiceOutput[]> {
+export async function getMyServices(reqUser: {
+  sub: string;
+  role: string;
+  clinicId: string | null;
+}): Promise<PhysiotherapistServiceOutput[]> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
   const services = await prisma.physiotherapistService.findMany({
@@ -191,7 +227,7 @@ export async function getMyServices(
 
 export async function addMyService(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  input: AddPhysiotherapistServiceInput
+  input: AddPhysiotherapistServiceInput,
 ): Promise<PhysiotherapistServiceOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -201,7 +237,10 @@ export async function addMyService(
   }
 
   if (!service.isActive) {
-    throw ApiError.badRequest("SERVICE_INACTIVE", "Cannot add inactive service");
+    throw ApiError.badRequest(
+      "SERVICE_INACTIVE",
+      "Cannot add inactive service",
+    );
   }
 
   const existing = await prisma.physiotherapistService.findUnique({
@@ -214,7 +253,10 @@ export async function addMyService(
   });
 
   if (existing) {
-    throw ApiError.conflict("SERVICE_ALREADY_ADDED", "Service already added to your profile");
+    throw ApiError.conflict(
+      "SERVICE_ALREADY_ADDED",
+      "Service already added to your profile",
+    );
   }
 
   const ps = await prisma.physiotherapistService.create({
@@ -240,7 +282,7 @@ export async function addMyService(
 export async function updateMyService(
   reqUser: { sub: string; role: string; clinicId: string | null },
   params: RemovePhysiotherapistServiceParam,
-  input: UpdatePhysiotherapistServiceInput
+  input: UpdatePhysiotherapistServiceInput,
 ): Promise<PhysiotherapistServiceOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -255,7 +297,10 @@ export async function updateMyService(
   });
 
   if (!existing) {
-    throw ApiError.notFound("SERVICE_NOT_FOUND", "Service not found in your profile");
+    throw ApiError.notFound(
+      "SERVICE_NOT_FOUND",
+      "Service not found in your profile",
+    );
   }
 
   const updated = await prisma.physiotherapistService.update({
@@ -277,7 +322,7 @@ export async function updateMyService(
 
 export async function removeMyService(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  params: RemovePhysiotherapistServiceParam
+  params: RemovePhysiotherapistServiceParam,
 ): Promise<void> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -291,7 +336,10 @@ export async function removeMyService(
   });
 
   if (!existing) {
-    throw ApiError.notFound("SERVICE_NOT_FOUND", "Service not found in your profile");
+    throw ApiError.notFound(
+      "SERVICE_NOT_FOUND",
+      "Service not found in your profile",
+    );
   }
 
   await prisma.physiotherapistService.delete({

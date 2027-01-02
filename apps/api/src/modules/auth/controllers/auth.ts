@@ -1,67 +1,175 @@
-import { Request, Response, NextFunction } from "express";
-import { register, login, refresh, logout, logoutAll, getCurrentUser } from "../services/auth.js";
+import type { Request, Response, NextFunction } from "express";
+import {
+  register,
+  staffLogin,
+  otpLogin,
+  refresh,
+  logout,
+  logoutAll,
+  getCurrentUser,
+} from "../services/auth.js";
 import { ApiError } from "../../../common/errors/api-error.js";
+import {
+  loginSchema,
+  staffLoginSchema,
+  emailLoginSchema,
+  registerSchema,
+} from "../schemas/auth.js";
 
-export async function registerController(req: Request, res: Response, next: NextFunction): Promise<void> {
+// Each tab stores only a selector. Its session cookie is sent exclusively
+// to the matching rotation/logout path, not with normal API calls.
+const secure =
+  process.env.NODE_ENV !== "development" ||
+  process.env.VEDAPI_STAGING === "true";
+const cookieName = secure ? "__Secure-vedapi-refresh" : "vedapi-local-refresh";
+function options(sessionId: string) {
+  return {
+    path: "/api/auth/session/" + sessionId,
+    secure,
+    httpOnly: true,
+    sameSite: "strict" as const,
+  };
+}
+function issue(
+  res: Response,
+  tokens: { accessToken: string; refreshToken: string; sessionId: string },
+) {
+  const { sessionId } = tokens;
+  res.cookie(cookieName, tokens.refreshToken, options(sessionId));
+  return { accessToken: tokens.accessToken, sessionId };
+}
+function readSession(req: Request) {
+  const values = (req.headers.cookie ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(cookieName + "="));
+  if (values.length !== 1)
+    throw ApiError.unauthorized("INVALID_REFRESH_TOKEN", "Sign in again.");
+  return values[0].slice(cookieName.length + 1);
+}
+
+export async function registerController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const userAgent = req.headers["user-agent"];
     const ipAddress = req.ip || req.socket.remoteAddress;
-    const result = await register(req.body, userAgent, ipAddress);
+    const input = registerSchema.shape.body.parse(req.body);
+    const result = await register(input, userAgent, ipAddress);
+    if (!result.tokens) {
+      res.status(201).json({
+        message: "Application submitted for verification",
+        user: result.user,
+      });
+      return;
+    }
 
     res.status(201).json({
       message: "Registration successful",
       user: result.user,
-      accessToken: result.tokens.accessToken,
-      refreshToken: result.tokens.refreshToken,
+      ...issue(res, result.tokens),
     });
   } catch (error) {
     next(error);
   }
 }
 
-export async function loginController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function staffLoginController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   try {
-    const userAgent = req.headers["user-agent"];
-    const ipAddress = req.ip || req.socket.remoteAddress;
-    const result = await login(req.body, userAgent, ipAddress);
-
-    res.json({
-      message: "Login successful",
-      user: result.user,
-      accessToken: result.tokens.accessToken,
-      refreshToken: result.tokens.refreshToken,
-    });
+    sendSession(
+      res,
+      await staffLogin(
+        staffLoginSchema.shape.body.parse(req.body),
+        req.headers["user-agent"],
+        req.ip || req.socket.remoteAddress,
+      ),
+    );
   } catch (error) {
     next(error);
   }
 }
 
-export async function refreshController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function otpLoginController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const schema = req.route.path === "/login" ? loginSchema : emailLoginSchema;
+    sendSession(
+      res,
+      await otpLogin(
+        schema.shape.body.parse(req.body),
+        req.headers["user-agent"],
+        req.ip || req.socket.remoteAddress,
+      ),
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+function sendSession(
+  res: Response,
+  result: Awaited<ReturnType<typeof otpLogin>>,
+) {
+  res.json({
+    message: "Login successful",
+    user: result.user,
+    ...issue(res, result.tokens),
+  });
+}
+
+export async function refreshController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const userAgent = req.headers["user-agent"];
     const ipAddress = req.ip || req.socket.remoteAddress;
-    const tokens = await refresh(req.body.refreshToken, userAgent, ipAddress);
+    const tokens = await refresh(
+      readSession(req),
+      String(req.params.sessionId),
+      userAgent,
+      ipAddress,
+      req.route.path.endsWith("/staff/refresh"),
+    );
 
     res.json({
       message: "Token refreshed",
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
+      ...issue(res, tokens),
     });
   } catch (error) {
     next(error);
   }
 }
 
-export async function logoutController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function logoutController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
-    await logout(req.body.refreshToken);
+    res.clearCookie(cookieName, options(String(req.params.sessionId)));
+    await logout(readSession(req), String(req.params.sessionId));
     res.json({ message: "Logged out successfully" });
   } catch (error) {
     next(error);
   }
 }
 
-export async function logoutAllController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function logoutAllController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     if (!req.user) {
       throw ApiError.unauthorized("UNAUTHORIZED", "Authentication required");
@@ -73,7 +181,11 @@ export async function logoutAllController(req: Request, res: Response, next: Nex
   }
 }
 
-export async function meController(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function meController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     if (!req.user) {
       throw ApiError.unauthorized("UNAUTHORIZED", "Authentication required");

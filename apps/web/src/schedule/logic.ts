@@ -20,7 +20,7 @@ export type HomeVisitStatus =
 
 export interface HomeVisitAction {
   /** allow-listed path segment: PATCH /api/home-visits/:bookingId/<slug> */
-  slug: "accept" | "on-the-way" | "arrived" | "start" | "complete" | "no-show";
+  slug: "accept" | "on-the-way" | "start" | "complete" | "no-show";
   label: string;
 }
 
@@ -28,30 +28,42 @@ export interface HomeVisitAction {
  * Actions available to the assigned physiotherapist for a home visit status.
  *
  * This MIRRORS the backend's VALID_TRANSITIONS (status-transitions.ts) plus the
- * six routed physio endpoints (accept/on-the-way/arrived/start/complete/no-show).
+ * physio actions available in the schedule.
  * The frontend mapping is UX-only: the backend re-validates every transition and
  * role - a mismatch can only cause a visible error, never an unauthorized action.
  *
- * ASSIGNED -> ACCEPTED -> ON_THE_WAY -> ARRIVED -> IN_SESSION -> COMPLETED
- * ARRIVED -> NO_SHOW. Terminal: COMPLETED, CANCELLED, NO_SHOW.
+ * ASSIGNED -> ACCEPTED -> (optional ON_THE_WAY) -> IN_SESSION -> COMPLETED
+ * A confirmed, unstarted visit can be marked missed after its scheduled start.
  */
 const HOME_VISIT_ACTIONS: Record<HomeVisitStatus, readonly HomeVisitAction[]> = {
   REQUESTED: [],
   ASSIGNED: [{ slug: "accept", label: "Accept" }],
-  ACCEPTED: [{ slug: "on-the-way", label: "On the way" }],
-  ON_THE_WAY: [{ slug: "arrived", label: "Arrived" }],
-  ARRIVED: [
-    { slug: "start", label: "Start treatment" },
-    { slug: "no-show", label: "No-show" },
+  ACCEPTED: [
+    { slug: "start", label: "Start session" },
+    { slug: "on-the-way", label: "On the way (optional)" },
   ],
+  ON_THE_WAY: [{ slug: "start", label: "Start session" }],
+  ARRIVED: [{ slug: "start", label: "Start session" }],
   IN_SESSION: [{ slug: "complete", label: "Complete" }],
   COMPLETED: [],
   CANCELLED: [],
   NO_SHOW: [],
 };
 
-export function availableHomeVisitActions(status: string): readonly HomeVisitAction[] {
-  return HOME_VISIT_ACTIONS[status as HomeVisitStatus] ?? [];
+export function canReportMissedVisit(status: string, bookingStatus: string) {
+  return bookingStatus === "CONFIRMED" &&
+    ["ACCEPTED", "ON_THE_WAY", "ARRIVED"].includes(status);
+}
+
+export function availableHomeVisitActions(
+  status: string,
+  pastStart = false,
+): readonly HomeVisitAction[] {
+  const actions = HOME_VISIT_ACTIONS[status as HomeVisitStatus] ?? [];
+  if (pastStart && canReportMissedVisit(status, "CONFIRMED")) {
+    return [...actions, { slug: "no-show", label: "Patient not available" }];
+  }
+  return actions;
 }
 
 /** Local calendar-day key (YYYY-M-D of local parts) for a Date. */

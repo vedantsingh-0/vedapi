@@ -1,6 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import {
+import type {
   CreateSpecialtyInput,
   UpdateSpecialtyInput,
   ListSpecialtiesQuery,
@@ -33,13 +34,6 @@ async function getSpecialtyById(id: string): Promise<SpecialtyOutput | null> {
   return specialty;
 }
 
-async function getSpecialtyBySlug(slug: string): Promise<SpecialtyOutput | null> {
-  const specialty = await prisma.specialty.findUnique({
-    where: { slug },
-  });
-  return specialty;
-}
-
 export async function listSpecialties(query: ListSpecialtiesQuery): Promise<{
   specialties: SpecialtyOutput[];
   total: number;
@@ -47,7 +41,7 @@ export async function listSpecialties(query: ListSpecialtiesQuery): Promise<{
   limit: number;
   totalPages: number;
 }> {
-  const where: any = {};
+  const where: Prisma.SpecialtyWhereInput = {};
 
   if (query.isActive !== undefined) {
     where.isActive = query.isActive;

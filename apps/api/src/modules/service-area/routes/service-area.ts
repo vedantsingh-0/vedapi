@@ -5,16 +5,16 @@ import {
   getServiceAreaController,
   updateMyServiceAreaController,
   deleteMyServiceAreaController,
-} from "@/modules/service-area/controllers/service-area.js";
-import { validate } from "@/common/middleware/validate.js";
-import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorize } from "@/modules/auth/middleware/rbac.js";
+} from "../controllers/service-area.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../../auth/middleware/auth.js";
+import { authorize } from "../../auth/middleware/rbac.js";
 import {
   serviceAreaIdParamSchema,
   createServiceAreaSchema,
   updateServiceAreaSchema,
   listServiceAreasQuerySchema,
-} from "@/modules/service-area/schemas/service-area.js";
+} from "../schemas/service-area.js";
 
 const router = Router();
 

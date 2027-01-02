@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
 import {
   listAvailabilitySlots,
   createAvailabilitySlot,
@@ -9,14 +9,17 @@ import {
   updateAvailabilityException,
   deleteAvailabilityException,
   checkAvailability,
-} from "@/modules/availability/services/availability.js";
-import { ApiError } from "@/common/errors/api-error.js";
-import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "@/modules/auth/middleware/rbac.js";
-import {
+} from "../services/availability.js";
+import { ApiError } from "../../../common/errors/api-error.js";
+import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "../../auth/middleware/rbac.js";
+import type {
   AvailabilitySlotIdParam,
-  AvailabilityExceptionIdParam,
-  CheckAvailabilityQuery,
-} from "@/modules/availability/schemas/availability.js";
+  AvailabilityExceptionIdParam} from "../schemas/availability.js";
+import {
+  checkAvailabilitySchema,
+  listAvailabilitySlotsQuerySchema,
+  listAvailabilityExceptionsQuerySchema,
+} from "../schemas/availability.js";
 
 function getReqUser(req: Request): { sub: string; role: string; clinicId: string | null } {
   const userId = getCurrentUserId(req);
@@ -34,7 +37,7 @@ function getReqUser(req: Request): { sub: string; role: string; clinicId: string
 export async function getMyAvailabilityController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const result = await listAvailabilitySlots(reqUser, req.query as any);
+    const result = await listAvailabilitySlots(reqUser, listAvailabilitySlotsQuerySchema.shape.query.parse(req.query));
     res.json(result);
   } catch (error) {
     next(error);
@@ -75,7 +78,7 @@ export async function deleteMyAvailabilityController(req: Request, res: Response
 export async function getMyExceptionsController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const reqUser = getReqUser(req);
-    const result = await listAvailabilityExceptions(reqUser, req.query as any);
+    const result = await listAvailabilityExceptions(reqUser, listAvailabilityExceptionsQuerySchema.shape.query.parse(req.query));
     res.json(result);
   } catch (error) {
     next(error);
@@ -115,7 +118,7 @@ export async function deleteMyExceptionController(req: Request, res: Response, n
 // Availability check (public endpoint for booking engine)
 export async function checkAvailabilityController(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const result = await checkAvailability(req.query as unknown as CheckAvailabilityQuery);
+    const result = await checkAvailability(checkAvailabilitySchema.shape.query.parse(req.query));
     res.json(result);
   } catch (error) {
     next(error);

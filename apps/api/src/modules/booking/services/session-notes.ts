@@ -1,5 +1,5 @@
-import { prisma } from "@/db.js";
-import { ApiError } from "@/common/errors/api-error.js";
+import { prisma } from "../../../db.js";
+import { ApiError } from "../../../common/errors/api-error.js";
 import type { CreateSessionNoteInput } from "../schemas/booking.js";
 import type { BookingStatus } from "@prisma/client";
 

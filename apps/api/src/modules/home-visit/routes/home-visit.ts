@@ -12,18 +12,19 @@ import {
   completeHomeVisitController,
   markNoShowController,
   cancelHomeVisitController,
-} from "@/modules/home-visit/controllers/home-visit.js";
-import { validate } from "@/common/middleware/validate.js";
-import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorize } from "@/modules/auth/middleware/rbac.js";
+} from "../controllers/home-visit.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../../auth/middleware/auth.js";
+import { authorize } from "../../auth/middleware/rbac.js";
 import {
   findEligibleProvidersSchema,
   assignProviderSchema,
   homeVisitIdParamSchema,
   homeVisitActionSchema,
+  noShowSchema,
   cancelHomeVisitSchema,
   listHomeVisitsQuerySchema,
-} from "@/modules/home-visit/schemas/home-visit.js";
+} from "../schemas/home-visit.js";
 
 const router = Router();
 
@@ -123,7 +124,7 @@ router.patch(
 router.patch(
   "/:id/no-show",
   authorize("PHYSIOTHERAPIST"),
-  validate(homeVisitActionSchema),
+  validate(noShowSchema),
   markNoShowController
 );
 

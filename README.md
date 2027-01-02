@@ -1,78 +1,44 @@
-# PhysioFlow
+# Vedapi
 
-A consumer-focused physiotherapy marketplace and managed home-physiotherapy platform.
+Physiotherapy booking and practice management for Varanasi. Patients can request clinic
+or home visits, and verified physiotherapists can manage their schedules and visits.
 
-## Project Structure
+## Start here
 
-```
-physioflow/
-├── apps/
-│   ├── web/          # React + TypeScript + Vite frontend
-│   └── api/          # Node.js + TypeScript + Express backend
-├── packages/         # Shared packages (created as needed)
-├── package.json      # Root workspace configuration
-├── tsconfig.json     # Root TypeScript configuration
-└── .gitignore
-```
+- [Local setup](docs/LOCAL_SETUP.md): Node.js 24 (or 22.12+ in the 22.x series), npm, PostgreSQL and isolated fixtures.
+- [Email verification](docs/VERIFIED_SIGNUP.md): account rules, Resend configuration and offline tests.
+- [Private staging](docs/RAILWAY_STAGING.md): Railway settings, health checks and release checks.
+- [Live visit tracking](docs/REALTIME_SETUP.md): Supabase Broadcast setup and restrictions.
 
-## Technology Stack
+## Repository
 
-- **Frontend**: React 18 + TypeScript + Vite + React Router + Tailwind CSS + TanStack Query + React Hook Form + Zod
-- **Backend**: Node.js 20 + TypeScript + Express.js + JWT + Prisma + PostgreSQL
-- **Infrastructure**: Docker + Docker Compose
+| Location | Purpose |
+| --- | --- |
+| `apps/web/src` | React, Vite and TypeScript. Sign-in lives in `auth/`; staff pages are separate. |
+| `apps/api/src/modules` | Express routes, validation and business rules. |
+| `apps/api/prisma` | PostgreSQL schema and ordered migrations. Do not rewrite deployed migrations. |
+| `apps/api/tests`, `apps/web/src/__tests__` | API integration tests and web tests. |
+| `deploy/`, `scripts/`, `docs/` | Railway configuration, local tooling and setup guides. |
 
-## Getting Started
+## Development checks
 
-### Prerequisites
+Run from the repository root. Use a clean checkout and the isolated database in the setup guide.
+The web app uses relative `/api` requests. Never put secrets in Vite variables or Git.
 
-- Node.js >= 20.0.0
-- npm >= 10.0.0
-
-### Installation
-
-```bash
-# Install all dependencies
-npm install
-
-# Start development servers (frontend + backend)
-npm run dev
-
-# Or start individually
-npm run dev:web    # Frontend on http://localhost:5173
-npm run dev:api    # Backend on http://localhost:4000
+```sh
+npm ci
+npm run db:generate -w apps/api
+npm run typecheck
+npm run typecheck:tests
+npm run lint
+npm run test -w apps/web
+# Requires the dedicated loopback database physioflow_test.
+npm run test -w apps/api
+npm run build
 ```
 
-### Available Scripts
+Patients and physiotherapists need a six-digit email code for signup, sign-in, recovery
+and pending document submission. Staff use a separate login. Mobile OTP is unavailable.
+The demo does not send messages. Use fictional records only in development and staging.
 
-| Command                | Description                                         |
-| ---------------------- | --------------------------------------------------- |
-| `npm run dev`          | Start both frontend and backend in development mode |
-| `npm run dev:web`      | Start frontend development server                   |
-| `npm run dev:api`      | Start backend development server                    |
-| `npm run build`        | Build all workspaces for production                 |
-| `npm run typecheck`    | Run TypeScript type checking across all workspaces  |
-| `npm run lint`         | Run ESLint across all workspaces                    |
-| `npm run format`       | Format code with Prettier                           |
-| `npm run format:check` | Check code formatting                               |
-| `npm run clean`        | Remove all node_modules and build outputs           |
-
-## Environment Variables
-
-### Frontend (apps/web/.env)
-
-```env
-VITE_API_URL=http://localhost:4000
-```
-
-### Backend (apps/api/.env)
-
-```env
-NODE_ENV=development
-PORT=4000
-API_URL=http://localhost:4000
-WEB_URL=http://localhost:5173
-```
-
-## License
-
-Private - All rights reserved.
+Private — all rights reserved.

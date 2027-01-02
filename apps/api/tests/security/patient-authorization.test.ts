@@ -10,7 +10,7 @@ import { generateAccessToken } from "../../src/modules/auth/utils/tokens.js";
  *
  * Verifies the approved policy:
  *  - Patients: own records only.
- *  - Clinic physiotherapists / clinic staff: clinic-scoped only.
+ *  - Clinic physiotherapists require both a matching clinic and a booking.
  *  - Independent physiotherapists: booking-linked access only (null clinicId
  *    never grants broad access).
  *  - PLATFORM_ADMIN patient access remains DENIED while audit logging is
@@ -64,7 +64,7 @@ let unrelatedPatientId = "";
 let linkedPatientId = "";
 let tokens: Tokens;
 
-function tok(sub: string, role: string, clinicId: string | null, mail: string): string {
+function tok(sub: string, role: string, clinicId: string | null, mail: string | null): string {
   return generateAccessToken({ sub, email: mail, role, clinicId });
 }
 
@@ -213,11 +213,28 @@ describe("Patient authorization — independent physiotherapist (booking-linked)
 });
 
 describe("Patient authorization — clinic physiotherapist (clinic-scoped)", () => {
-  it("CAN read a patient in its own clinic (200)", async () => {
-    const res = await request(app)
-      .get(`/api/patients/${patient1Id}`)
-      .set("Authorization", `Bearer ${tokens.clinicPhysio}`);
-    expect(res.status).toBe(200);
+  it("requires a qualifying booking for both list and detail in the same clinic", async () => {
+    const auth = `Bearer ${tokens.clinicPhysio}`;
+    const check = async (allowed: boolean) => {
+      const detail = await request(app).get(`/api/patients/${patient1Id}`).set("Authorization", auth);
+      expect(detail.status).toBe(allowed ? 200 : 403);
+      const list = await request(app).get("/api/patients").set("Authorization", auth);
+      expect(list.status).toBe(200);
+      expect(list.body.patients.some((p: { id: string }) => p.id === patient1Id)).toBe(allowed);
+    };
+    await check(false);
+    const start = new Date(Date.now() + 12 * 86400000);
+    const booking = await prisma.booking.create({
+      data: {
+        patientId: patient1Id, physiotherapistId: clinicPhysioId, serviceId, clinicId: clinicA,
+        visitType: "CLINIC_VISIT", scheduledStart: start, scheduledEnd: new Date(start.getTime() + 3600000),
+        durationMinutes: 60, status: "CONFIRMED",
+      },
+    });
+    ids.bookings.push(booking.id);
+    await check(true);
+    await prisma.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED" } });
+    await check(false);
   });
 
   it("CANNOT access a patient in another clinic (403)", async () => {

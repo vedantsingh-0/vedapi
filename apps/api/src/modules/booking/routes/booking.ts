@@ -1,3 +1,5 @@
+import { patientHolidays } from "../../availability/services/holidays.js";
+import rebook from "./rebook.js";
 import { Router } from "express";
 import {
   createBookingController,
@@ -9,11 +11,11 @@ import {
   getPhysiotherapistAssignedBookingsController,
   acceptBookingController,
   declineBookingController,
-} from "@/modules/booking/controllers/booking.js";
-import { createSessionNoteController, getSessionNotesController } from "@/modules/booking/controllers/session-notes.js";
-import { validate } from "@/common/middleware/validate.js";
-import { authenticate } from "@/modules/auth/middleware/auth.js";
-import { authorize } from "@/modules/auth/middleware/rbac.js";
+} from "../controllers/booking.js";
+import { createSessionNoteController, getSessionNotesController } from "../controllers/session-notes.js";
+import { validate } from "../../../common/middleware/validate.js";
+import { authenticate } from "../../auth/middleware/auth.js";
+import { authorize } from "../../auth/middleware/rbac.js";
 import {
   createBookingSchema,
   cancelBookingSchema,
@@ -24,7 +26,7 @@ import {
   createSessionNoteSchema,
   listSessionNotesQuerySchema,
   bookingIdPathParamSchema,
-} from "@/modules/booking/schemas/booking.js";
+} from "../schemas/booking.js";
 
 const router = Router();
 
@@ -32,6 +34,15 @@ const router = Router();
 router.use(authenticate);
 
 // Patient booking routes
+router.use(rebook);
+router.get("/holidays", authorize("PATIENT"), async (req, res, next) => {
+  try {
+    const bookingIds = await patientHolidays(req.user!.sub);
+    res.set("Cache-Control", "private, no-store").json({ bookingIds });
+  } catch (e) {
+    next(e);
+  }
+});
 router.post("/", validate(createBookingSchema), createBookingController);
 router.get("/me", validate(listBookingsQuerySchema), getMyBookingsController);
 // Physiotherapist list routes MUST be registered before "/:id": otherwise

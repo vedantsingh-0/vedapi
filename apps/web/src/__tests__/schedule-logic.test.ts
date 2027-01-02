@@ -66,14 +66,20 @@ describe("lifecycle action mapping (mirrors backend VALID_TRANSITIONS)", () => {
   it("ASSIGNED -> [accept]", () => {
     expect(availableHomeVisitActions("ASSIGNED").map((a) => a.slug)).toEqual(["accept"]);
   });
-  it("ACCEPTED -> [on-the-way]", () => {
-    expect(availableHomeVisitActions("ACCEPTED").map((a) => a.slug)).toEqual(["on-the-way"]);
+  it("ACCEPTED -> [start, optional on-the-way]", () => {
+    expect(availableHomeVisitActions("ACCEPTED").map((a) => a.slug)).toEqual(["start", "on-the-way"]);
   });
-  it("ON_THE_WAY -> [arrived]", () => {
-    expect(availableHomeVisitActions("ON_THE_WAY").map((a) => a.slug)).toEqual(["arrived"]);
+  it("ON_THE_WAY -> [start]", () => {
+    expect(availableHomeVisitActions("ON_THE_WAY").map((a) => a.slug)).toEqual(["start"]);
   });
-  it("ARRIVED -> [start, no-show]", () => {
-    expect(availableHomeVisitActions("ARRIVED").map((a) => a.slug)).toEqual(["start", "no-show"]);
+  it("offers a missed visit only after the start time and before the session", () => {
+    for (const status of ["ACCEPTED", "ON_THE_WAY", "ARRIVED"]) {
+      expect(availableHomeVisitActions(status).map((a) => a.slug)).not.toContain("no-show");
+      expect(availableHomeVisitActions(status, true).map((a) => a.slug)).toContain("no-show");
+    }
+    for (const status of ["ASSIGNED", "IN_SESSION", "CANCELLED", "COMPLETED", "NO_SHOW"]) {
+      expect(availableHomeVisitActions(status, true).map((a) => a.slug)).not.toContain("no-show");
+    }
   });
   it("IN_SESSION -> [complete]", () => {
     expect(availableHomeVisitActions("IN_SESSION").map((a) => a.slug)).toEqual(["complete"]);

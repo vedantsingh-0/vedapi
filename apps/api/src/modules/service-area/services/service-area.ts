@@ -1,6 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import {
+import type {
   CreateServiceAreaInput,
   UpdateServiceAreaInput,
   ListServiceAreasQuery,
@@ -22,25 +23,42 @@ export interface ServiceAreaOutput {
   updatedAt: Date;
 }
 
-async function getServiceAreaById(id: string): Promise<ServiceAreaOutput | null> {
+async function getServiceAreaById(
+  id: string,
+): Promise<ServiceAreaOutput | null> {
   const serviceArea = await prisma.serviceArea.findUnique({
     where: { id },
   });
   return serviceArea;
 }
 
-async function getPhysiotherapistIdFromUser(reqUser: { sub: string; role: string; clinicId: string | null }): Promise<string> {
+async function getPhysiotherapistIdFromUser(reqUser: {
+  sub: string;
+  role: string;
+  clinicId: string | null;
+}): Promise<string> {
   if (reqUser.role !== "PHYSIOTHERAPIST") {
-    throw ApiError.forbidden("FORBIDDEN", "Only physiotherapists can manage their service areas");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Only physiotherapists can manage their service areas",
+    );
   }
 
   const physiotherapist = await prisma.physiotherapist.findUnique({
-    where: { userId: reqUser.sub },
+    where: {
+      userId: reqUser.sub,
+      isActive: true,
+      verificationStatus: "VERIFIED",
+      user: { accountStatus: "ACTIVE" },
+    },
     select: { id: true },
   });
 
   if (!physiotherapist) {
-    throw ApiError.notFound("PHYSIOTHERAPIST_NOT_FOUND", "Physiotherapist profile not found");
+    throw ApiError.notFound(
+      "PHYSIOTHERAPIST_NOT_FOUND",
+      "Physiotherapist profile not found",
+    );
   }
 
   return physiotherapist.id;
@@ -53,7 +71,7 @@ export async function listServiceAreas(query: ListServiceAreasQuery): Promise<{
   limit: number;
   totalPages: number;
 }> {
-  const where: any = {};
+  const where: Prisma.ServiceAreaWhereInput = {};
 
   if (query.city) {
     where.city = { contains: query.city, mode: "insensitive" };
@@ -100,22 +118,35 @@ export async function getServiceArea(id: string): Promise<ServiceAreaOutput> {
 
 export async function createServiceArea(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  input: CreateServiceAreaInput
+  input: CreateServiceAreaInput,
 ): Promise<ServiceAreaOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const serviceArea = await prisma.serviceArea.create({
-    data: {
-      physiotherapistId,
-      name: input.name,
-      city: input.city,
-      state: input.state,
-      postalCode: input.postalCode,
-      latitude: input.latitude,
-      longitude: input.longitude,
-      radiusKm: input.radiusKm ?? 10,
-      isActive: input.isActive ?? true,
-    },
+  const serviceArea = await prisma.$transaction(async (tx) => {
+    if (input.name.startsWith("Varanasi: ")) {
+      await tx.$queryRaw`SELECT id FROM physiotherapists WHERE id = ${physiotherapistId} FOR UPDATE`;
+      const present = await tx.serviceArea.findFirst({
+        where: { physiotherapistId, name: input.name },
+      });
+      if (present)
+        throw ApiError.conflict(
+          "AREA_ALREADY_ADDED",
+          "This area is already on your profile. Reload your settings.",
+        );
+    }
+    return tx.serviceArea.create({
+      data: {
+        physiotherapistId,
+        name: input.name,
+        city: input.city,
+        state: input.state,
+        postalCode: input.postalCode,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        radiusKm: input.radiusKm ?? 10,
+        isActive: input.isActive ?? true,
+      },
+    });
   });
 
   return serviceArea;
@@ -124,7 +155,7 @@ export async function createServiceArea(
 export async function updateServiceArea(
   reqUser: { sub: string; role: string; clinicId: string | null },
   params: ServiceAreaIdParam,
-  input: UpdateServiceAreaInput
+  input: UpdateServiceAreaInput,
 ): Promise<ServiceAreaOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -134,9 +165,23 @@ export async function updateServiceArea(
   }
 
   if (existing.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot modify another physiotherapist's service area");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot modify another physiotherapist's service area",
+    );
   }
 
+  if (
+    input.name?.startsWith("Varanasi: ") &&
+    input.name !== existing.name &&
+    (await prisma.serviceArea.findFirst({
+      where: { physiotherapistId, name: input.name },
+    }))
+  )
+    throw ApiError.conflict(
+      "AREA_ALREADY_ADDED",
+      "This area is already on your profile.",
+    );
   const updated = await prisma.serviceArea.update({
     where: { id: params.id },
     data: {
@@ -156,7 +201,7 @@ export async function updateServiceArea(
 
 export async function deleteServiceArea(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  params: ServiceAreaIdParam
+  params: ServiceAreaIdParam,
 ): Promise<void> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -166,15 +211,20 @@ export async function deleteServiceArea(
   }
 
   if (existing.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot delete another physiotherapist's service area");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot delete another physiotherapist's service area",
+    );
   }
 
   await prisma.serviceArea.delete({ where: { id: params.id } });
 }
 
-export async function getMyServiceAreas(
-  reqUser: { sub: string; role: string; clinicId: string | null }
-): Promise<ServiceAreaOutput[]> {
+export async function getMyServiceAreas(reqUser: {
+  sub: string;
+  role: string;
+  clinicId: string | null;
+}): Promise<ServiceAreaOutput[]> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
   const serviceAreas = await prisma.serviceArea.findMany({

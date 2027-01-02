@@ -10,19 +10,19 @@ import {
   getMyHomeVisits,
   getMyHomeVisitById,
   getAssignedHomeVisits,
-} from "@/modules/home-visit/services/home-visit.js";
-import { assignHomeVisit } from "@/modules/home-visit/services/assignment.js";
-import { findEligiblePhysiotherapists } from "@/modules/home-visit/services/eligibility.js";
-import { ApiError } from "@/common/errors/api-error.js";
+} from "../services/home-visit.js";
+import { assignHomeVisit } from "../services/assignment.js";
+import { findEligiblePhysiotherapists } from "../services/eligibility.js";
+import { ApiError } from "../../../common/errors/api-error.js";
 import {
   findEligibleProvidersSchema,
   listHomeVisitsQuerySchema,
-} from "@/modules/home-visit/schemas/home-visit.js";
+} from "../schemas/home-visit.js";
 import {
   getCurrentUserId,
   getCurrentUserRole,
   getCurrentUserClinicId,
-} from "@/modules/auth/middleware/rbac.js";
+} from "../../auth/middleware/rbac.js";
 
 function getReqUser(req: Request): { sub: string; role: string; clinicId: string | null } {
   const userId = getCurrentUserId(req);
@@ -219,7 +219,7 @@ export async function markArrivedController(
 
 /**
  * PATCH /api/home-visits/:id/start
- * ARRIVED → IN_SESSION (assigned physiotherapist only).
+ * ACCEPTED, ON_THE_WAY or ARRIVED → IN_SESSION (assigned physiotherapist only).
  */
 export async function startSessionController(
   req: Request,
@@ -255,7 +255,7 @@ export async function completeHomeVisitController(
 
 /**
  * PATCH /api/home-visits/:id/no-show
- * ARRIVED → NO_SHOW (assigned physiotherapist only).
+ * Confirmed, unstarted home visit → NO_SHOW (assigned physiotherapist only, after scheduled start).
  */
 export async function markNoShowController(
   req: Request,

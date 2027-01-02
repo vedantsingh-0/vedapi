@@ -17,6 +17,8 @@ import {
 const FULL_HAPPY_PATH: Array<[HomeVisitStatus, HomeVisitStatus]> = [
   ["REQUESTED", "ASSIGNED"],
   ["ASSIGNED", "ACCEPTED"],
+  ["ACCEPTED", "IN_SESSION"],
+  ["ON_THE_WAY", "IN_SESSION"],
   ["ACCEPTED", "ON_THE_WAY"],
   ["ON_THE_WAY", "ARRIVED"],
   ["ARRIVED", "IN_SESSION"],
@@ -27,6 +29,15 @@ describe("HomeVisit status transitions (Task 8 regression)", () => {
   it.each(FULL_HAPPY_PATH)("allows %s -> %s", (from, to) => {
     expect(isValidHomeVisitTransition(from, to)).toBe(true);
     expect(() => validateHomeVisitTransition(from, to)).not.toThrow();
+  });
+
+  it("does not skip acceptance, session start, or completion", () => {
+    for (const status of ["REQUESTED", "ASSIGNED", "CANCELLED", "COMPLETED", "NO_SHOW", "IN_SESSION"] as const) {
+      expect(isValidHomeVisitTransition(status, "IN_SESSION")).toBe(false);
+    }
+    expect(isValidHomeVisitTransition("ACCEPTED", "COMPLETED")).toBe(false);
+    expect(isValidHomeVisitTransition("ON_THE_WAY", "COMPLETED")).toBe(false);
+    expect(isValidHomeVisitTransition("IN_SESSION", "ON_THE_WAY")).toBe(false);
   });
 
   it("allows cancellation from every cancellable state", () => {
@@ -43,9 +54,11 @@ describe("HomeVisit status transitions (Task 8 regression)", () => {
     }
   });
 
-  it("allows ARRIVED -> NO_SHOW and no other no-show source", () => {
-    expect(isValidHomeVisitTransition("ARRIVED", "NO_SHOW")).toBe(true);
-    for (const s of ["REQUESTED", "ASSIGNED", "ACCEPTED", "ON_THE_WAY", "IN_SESSION"] as const) {
+  it("allows no-show only after acceptance and before the session", () => {
+    for (const s of ["ACCEPTED", "ON_THE_WAY", "ARRIVED"] as const) {
+      expect(isValidHomeVisitTransition(s, "NO_SHOW")).toBe(true);
+    }
+    for (const s of ["REQUESTED", "ASSIGNED", "IN_SESSION"] as const) {
       expect(isValidHomeVisitTransition(s, "NO_SHOW")).toBe(false);
     }
   });

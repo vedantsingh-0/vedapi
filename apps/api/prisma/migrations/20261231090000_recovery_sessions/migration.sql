@@ -1,0 +1,1 @@
+ALTER TABLE public.users ADD COLUMN "authVersion" INTEGER NOT NULL DEFAULT 0;

@@ -1,13 +1,24 @@
+import { guardVisit, lockProvider, requireWorkingDay } from "../../availability/services/holidays.js";
+import { ensureCallFree } from "../../intro-call/schedule.js";
+import { occupiedStatuses } from "./occupied.js";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import {
+import type {
   CreateBookingInput,
   CancelBookingInput,
   RescheduleBookingInput,
   ListBookingsQuery,
   BookingIdParam,
 } from "../schemas/booking.js";
-import { checkAvailability } from "@/modules/availability/services/availability.js";
+import {
+  homeStart,
+  indiaDay,
+  indiaTime,
+} from "../../availability/services/india-time.js";
+import { checkPhysiotherapistEligibility } from "../../home-visit/services/eligibility.js";
+import { cancelHomeVisit } from "../../home-visit/services/home-visit.js";
+import { checkAvailability } from "../../availability/services/availability.js";
 
 export interface BookingOutput {
   id: string;
@@ -39,7 +50,7 @@ export interface BookingOutput {
     user: {
       id: string;
       name: string;
-      email: string;
+      email: string | null;
       phone: string | null;
     };
   };
@@ -77,11 +88,16 @@ export interface PaginatedBookings {
   limit: number;
   totalPages: number;
 }
-async function getPatientIdFromUser(
-  reqUser: { sub: string; role: string; clinicId: string | null }
-): Promise<string> {
+async function getPatientIdFromUser(reqUser: {
+  sub: string;
+  role: string;
+  clinicId: string | null;
+}): Promise<string> {
   if (reqUser.role !== "PATIENT") {
-    throw ApiError.forbidden("FORBIDDEN", "Only patients can access this resource");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Only patients can access this resource",
+    );
   }
 
   const patient = await prisma.patient.findUnique({
@@ -96,11 +112,16 @@ async function getPatientIdFromUser(
   return patient.id;
 }
 
-async function getPhysiotherapistIdFromUser(
-  reqUser: { sub: string; role: string; clinicId: string | null }
-): Promise<string> {
+async function getPhysiotherapistIdFromUser(reqUser: {
+  sub: string;
+  role: string;
+  clinicId: string | null;
+}): Promise<string> {
   if (reqUser.role !== "PHYSIOTHERAPIST") {
-    throw ApiError.forbidden("FORBIDDEN", "Only physiotherapists can access this resource");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Only physiotherapists can access this resource",
+    );
   }
 
   const physiotherapist = await prisma.physiotherapist.findUnique({
@@ -109,30 +130,22 @@ async function getPhysiotherapistIdFromUser(
   });
 
   if (!physiotherapist) {
-    throw ApiError.notFound("PHYSIOTHERAPIST_NOT_FOUND", "Physiotherapist profile not found");
+    throw ApiError.notFound(
+      "PHYSIOTHERAPIST_NOT_FOUND",
+      "Physiotherapist profile not found",
+    );
   }
 
   return physiotherapist.id;
 }
 
-function parseTimeToMinutes(timeStr: string): number {
-  const [hours, minutes] = timeStr.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
-function isTimeOverlap(start1: number, end1: number, start2: number, end2: number): boolean {
-  return start1 < end2 && start2 < end1;
-}
-
 // NOTE (Phase 2C A): the former `ensureBookingAccess` helper was removed — it
 // was dead code (zero callers) and contained a PLATFORM_ADMIN bypass. The live
 // booking-read authorization is consolidated in `validateBookingAccess` below.
-// The three unused `validateBookingAccessFor*` helpers are intentionally left
-// in place for a separate cleanup review.
 
 async function validateBookingAccess(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  bookingId: string
+  bookingId: string,
 ): Promise<{
   booking: {
     id: string;
@@ -170,11 +183,17 @@ async function validateBookingAccess(
 
   if (role === "PATIENT") {
     if (booking.patient?.userId !== userId) {
-      throw ApiError.forbidden("FORBIDDEN", "Cannot access another patient's booking");
+      throw ApiError.forbidden(
+        "FORBIDDEN",
+        "Cannot access another patient's booking",
+      );
     }
   } else if (role === "PHYSIOTHERAPIST") {
     if (booking.physiotherapist?.userId !== userId) {
-      throw ApiError.forbidden("FORBIDDEN", "Cannot access another physiotherapist's booking");
+      throw ApiError.forbidden(
+        "FORBIDDEN",
+        "Cannot access another physiotherapist's booking",
+      );
     }
   } else if (role === "CLINIC_ADMIN" || role === "RECEPTIONIST") {
     if (!userClinicId || booking.clinicId !== userClinicId) {
@@ -192,107 +211,19 @@ async function validateBookingAccess(
   return { booking };
 }
 
-async function validateBookingAccessForPhysiotherapist(
-  reqUser: { sub: string; role: string; clinicId: string | null },
-  bookingId: string
-): Promise<void> {
-  if (reqUser.role !== "PHYSIOTHERAPIST") {
-    throw ApiError.forbidden("FORBIDDEN", "Only physiotherapists can access this resource");
-  }
-
-  const physiotherapist = await prisma.physiotherapist.findUnique({
-    where: { userId: reqUser.sub },
-    select: { id: true },
-  });
-
-  if (!physiotherapist) {
-    throw ApiError.notFound("PHYSIOTHERAPIST_NOT_FOUND", "Physiotherapist profile not found");
-  }
-
-  const booking = await prisma.booking.findUnique({
-    where: { id: bookingId },
-    select: { physiotherapistId: true },
-  });
-
-  if (!booking) {
-    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
-  }
-
-  if (booking.physiotherapistId !== physiotherapist.id) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot access another physiotherapist's booking");
-  }
-}
-
-async function validateBookingAccessForPatient(
-  reqUser: { sub: string; role: string; clinicId: string | null },
-  bookingId: string
-): Promise<void> {
-  if (reqUser.role !== "PATIENT") {
-    throw ApiError.forbidden("FORBIDDEN", "Only patients can access this resource");
-  }
-
-  const patient = await prisma.patient.findUnique({
-    where: { userId: reqUser.sub },
-    select: { id: true },
-  });
-
-  if (!patient) {
-    throw ApiError.notFound("PATIENT_NOT_FOUND", "Patient profile not found");
-  }
-
-  const booking = await prisma.booking.findUnique({
-    where: { id: bookingId },
-    select: { patientId: true },
-  });
-
-  if (!booking) {
-    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
-  }
-
-  if (booking.patientId !== patient.id) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot access another patient's booking");
-  }
-}
-
-async function validateBookingAccessForClinic(
-  reqUser: { sub: string; role: string; clinicId: string | null },
-  bookingId: string
-): Promise<void> {
-  if (reqUser.role !== "CLINIC_ADMIN" && reqUser.role !== "RECEPTIONIST") {
-    throw ApiError.forbidden("FORBIDDEN", "Only clinic staff can access this resource");
-  }
-
-  const { clinicId } = reqUser;
-  if (!clinicId) {
-    throw ApiError.forbidden("FORBIDDEN", "User not associated with a clinic");
-  }
-
-  const booking = await prisma.booking.findUnique({
-    where: { id: bookingId },
-    select: { clinicId: true },
-  });
-
-  if (!booking) {
-    throw ApiError.notFound("BOOKING_NOT_FOUND", "Booking not found");
-  }
-
-  if (booking.clinicId !== clinicId) {
-    throw ApiError.forbidden("FORBIDDEN", "Booking not in your clinic");
-  }
-}
-
-async function validateBookingCreation(
+export async function validateBookingCreation(
   patientId: string,
-  input: CreateBookingInput
+  input: CreateBookingInput,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<{
   physiotherapist: { id: string; clinicId: string | null; isActive: boolean };
   service: { id: string; visitType: string; isActive: boolean };
   patientAddress: { id: string; patientId: string } | null;
 }> {
   // Reject bookings for inactive/archived patients (server-side enforcement).
-  const patient = await prisma.patient.findUnique({
+  const patient = await db.patient.findUnique({
     where: { id: patientId },
-    select: { id: true, isActive: true },
+    select: { id: true, isActive: true, clinicId: true },
   });
   if (!patient) {
     throw ApiError.notFound("PATIENT_NOT_FOUND", "Patient not found");
@@ -300,26 +231,52 @@ async function validateBookingCreation(
   if (!patient.isActive) {
     throw ApiError.badRequest(
       "PATIENT_INACTIVE",
-      "Patient account is inactive/archived and cannot create bookings"
+      "Patient account is inactive/archived and cannot create bookings",
     );
   }
 
   // Validate physiotherapist exists and is active
-  const physiotherapist = await prisma.physiotherapist.findUnique({
+  const physiotherapist = await db.physiotherapist.findUnique({
     where: { id: input.physiotherapistId },
-    select: { id: true, clinicId: true, isActive: true },
+    select: {
+      id: true,
+      clinicId: true,
+      isActive: true,
+      verificationStatus: true,
+      clinic: { select: { isActive: true } },
+      user: { select: { accountStatus: true } },
+    },
   });
 
   if (!physiotherapist) {
-    throw ApiError.notFound("PHYSIOTHERAPIST_NOT_FOUND", "Physiotherapist not found");
+    throw ApiError.notFound(
+      "PHYSIOTHERAPIST_NOT_FOUND",
+      "Physiotherapist not found",
+    );
   }
 
   if (!physiotherapist.isActive) {
-    throw ApiError.badRequest("PHYSIOTHERAPIST_INACTIVE", "Physiotherapist is not active");
+    throw ApiError.badRequest(
+      "PHYSIOTHERAPIST_INACTIVE",
+      "Physiotherapist is not active",
+    );
+  }
+
+  if (
+    input.visitType === "CLINIC_VISIT" &&
+    (!physiotherapist.clinic?.isActive ||
+      physiotherapist.verificationStatus !== "VERIFIED" ||
+      physiotherapist.user.accountStatus !== "ACTIVE" ||
+      (patient.clinicId && patient.clinicId !== physiotherapist.clinicId))
+  ) {
+    throw ApiError.badRequest(
+      "CLINIC_UNAVAILABLE",
+      "Choose a verified physiotherapist at an active clinic.",
+    );
   }
 
   // Validate service exists and is active
-  const service = await prisma.service.findUnique({
+  const service = await db.service.findUnique({
     where: { id: input.serviceId },
     select: { id: true, visitType: true, isActive: true },
   });
@@ -336,12 +293,12 @@ async function validateBookingCreation(
   if (service.visitType !== input.visitType) {
     throw ApiError.badRequest(
       "VISIT_TYPE_MISMATCH",
-      `Service visit type (${service.visitType}) does not match requested visit type (${input.visitType})`
+      `Service visit type (${service.visitType}) does not match requested visit type (${input.visitType})`,
     );
   }
 
   // Validate physiotherapist offers this service
-  const physioService = await prisma.physiotherapistService.findUnique({
+  const physioService = await db.physiotherapistService.findUnique({
     where: {
       physiotherapistId_serviceId: {
         physiotherapistId: input.physiotherapistId,
@@ -351,17 +308,23 @@ async function validateBookingCreation(
   });
 
   if (!physioService || !physioService.isActive) {
-    throw ApiError.badRequest("SERVICE_NOT_OFFERED", "Physiotherapist does not offer this service");
+    throw ApiError.badRequest(
+      "SERVICE_NOT_OFFERED",
+      "Physiotherapist does not offer this service",
+    );
   }
 
   // Validate patient address for HOME_VISIT
   let patientAddress = null;
   if (input.visitType === "HOME_VISIT") {
     if (!input.patientAddressId) {
-      throw ApiError.badRequest("ADDRESS_REQUIRED", "Patient address is required for home visits");
+      throw ApiError.badRequest(
+        "ADDRESS_REQUIRED",
+        "Patient address is required for home visits",
+      );
     }
 
-    patientAddress = await prisma.patientAddress.findUnique({
+    patientAddress = await db.patientAddress.findUnique({
       where: { id: input.patientAddressId },
       select: { id: true, patientId: true },
     });
@@ -371,10 +334,16 @@ async function validateBookingCreation(
     }
 
     if (patientAddress.patientId !== patientId) {
-      throw ApiError.forbidden("FORBIDDEN", "Address does not belong to this patient");
+      throw ApiError.forbidden(
+        "FORBIDDEN",
+        "Address does not belong to this patient",
+      );
     }
   } else if (input.visitType === "CLINIC_VISIT" && input.patientAddressId) {
-    throw ApiError.badRequest("ADDRESS_NOT_ALLOWED", "Patient address should not be provided for clinic visits");
+    throw ApiError.badRequest(
+      "ADDRESS_NOT_ALLOWED",
+      "Patient address should not be provided for clinic visits",
+    );
   }
 
   return { physiotherapist, service, patientAddress };
@@ -384,13 +353,14 @@ async function checkBookingConflict(
   physiotherapistId: string,
   scheduledStart: Date,
   scheduledEnd: Date,
-  excludeBookingId?: string
+  excludeBookingId?: string,
 ): Promise<void> {
+  await ensureCallFree(prisma, physiotherapistId, scheduledStart, scheduledEnd);
   const conflictingBooking = await prisma.booking.findFirst({
     where: {
       physiotherapistId,
       status: {
-        in: ["REQUESTED", "ACCEPTED", "CONFIRMED"],
+        in: occupiedStatuses,
       },
       scheduledStart: { lt: scheduledEnd },
       scheduledEnd: { gt: scheduledStart },
@@ -399,7 +369,10 @@ async function checkBookingConflict(
   });
 
   if (conflictingBooking) {
-    throw ApiError.conflict("BOOKING_CONFLICT", "Physiotherapist has an overlapping booking");
+    throw ApiError.conflict(
+      "BOOKING_CONFLICT",
+      "Physiotherapist has an overlapping booking",
+    );
   }
 }
 
@@ -412,31 +385,13 @@ function getBookingStatusHistoryOutput(
     changedByUserId: string | null;
     note: string | null;
     createdAt: Date;
-  }>
+  }>,
 ): BookingStatusHistoryOutput[] {
   return history.map((h) => ({
     ...h,
     fromStatus: h.fromStatus,
     toStatus: h.toStatus,
   }));
-}
-
-async function recordStatusHistory(
-  bookingId: string,
-  fromStatus: string | null,
-  toStatus: string,
-  changedByUserId: string | null,
-  note: string | null
-): Promise<void> {
-  await prisma.bookingStatusHistory.create({
-    data: {
-      bookingId,
-      fromStatus: fromStatus as any,
-      toStatus: toStatus as any,
-      changedByUserId,
-      note,
-    },
-  });
 }
 
 // ============================================
@@ -447,8 +402,12 @@ const IDEMPOTENCY_TTL_HOURS = 24;
 
 async function checkIdempotencyKey(
   key: string,
-  userId: string
-): Promise<{ bookingId: string | null; status: string; responseBody: any } | null> {
+  userId: string,
+): Promise<{
+  bookingId: string | null;
+  status: string;
+  responseBody: Prisma.JsonValue;
+} | null> {
   const record = await prisma.idempotencyKey.findUnique({
     where: {
       key_userId: { key, userId },
@@ -462,7 +421,9 @@ async function checkIdempotencyKey(
   // Check if expired
   if (record.expiresAt < new Date()) {
     // Clean up expired key
-    await prisma.idempotencyKey.delete({ where: { id: record.id } });
+    await prisma.idempotencyKey.deleteMany({
+      where: { id: record.id, expiresAt: { lt: new Date() } },
+    });
     return null;
   }
 
@@ -476,12 +437,13 @@ async function checkIdempotencyKey(
 async function createIdempotencyKey(
   key: string,
   userId: string,
-  requestBody: any
+  requestBody: Prisma.InputJsonValue,
 ): Promise<void> {
   const expiresAt = new Date();
   expiresAt.setHours(expiresAt.getHours() + IDEMPOTENCY_TTL_HOURS);
 
-  await prisma.idempotencyKey.create({
+  const inserted = await prisma.idempotencyKey.createMany({
+    skipDuplicates: true,
     data: {
       key,
       userId,
@@ -490,13 +452,18 @@ async function createIdempotencyKey(
       expiresAt,
     },
   });
+  if (!inserted.count)
+    throw ApiError.conflict(
+      "IDEMPOTENCY_CONFLICT",
+      "Request already submitted. Check your appointments before retrying.",
+    );
 }
 
 async function completeIdempotencyKey(
   key: string,
   userId: string,
   bookingId: string,
-  responseBody: any
+  responseBody: BookingOutput,
 ): Promise<void> {
   await prisma.idempotencyKey.update({
     where: {
@@ -504,16 +471,13 @@ async function completeIdempotencyKey(
     },
     data: {
       bookingId,
-      responseBody,
+      responseBody: JSON.parse(JSON.stringify(responseBody)),
       status: "completed",
     },
   });
 }
 
-async function failIdempotencyKey(
-  key: string,
-  userId: string
-): Promise<void> {
+async function failIdempotencyKey(key: string, userId: string): Promise<void> {
   await prisma.idempotencyKey.update({
     where: {
       key_userId: { key, userId },
@@ -528,10 +492,82 @@ async function failIdempotencyKey(
 // PUBLIC FUNCTION STUBS
 // ============================================
 
+// Keep individual and repeat requests on the same booking and history lifecycle.
+export async function insertBooking(
+  tx: Prisma.TransactionClient,
+  input: CreateBookingInput,
+  patientId: string,
+  userId: string,
+  physiotherapist: { id: string; clinicId: string | null },
+  scheduledStart: Date,
+  scheduledEnd: Date,
+) {
+  const home = input.visitType === "HOME_VISIT";
+  // Create the booking
+  const booking = await tx.booking.create({
+    data: {
+      patientId,
+      physiotherapistId: physiotherapist.id,
+      serviceId: input.serviceId,
+      patientAddressId: input.patientAddressId ?? null,
+      clinicId: physiotherapist.clinicId,
+      visitType: input.visitType,
+      scheduledStart,
+      scheduledEnd,
+      durationMinutes: input.durationMinutes,
+      status: home ? "ACCEPTED" : "REQUESTED",
+      patientNotes: input.notes,
+      bookingNotes: null,
+      cancellationReason: null,
+    },
+  });
+
+  // Create initial status history
+  await tx.bookingStatusHistory.create({
+    data: {
+      bookingId: booking.id,
+      fromStatus: null,
+      toStatus: "REQUESTED",
+      changedByUserId: userId,
+      note: "Booking requested by patient",
+    },
+  });
+
+  if (home) {
+    // Match the existing assignment contract in one atomic transaction.
+    // Only the therapist can move the visit to ACCEPTED and booking to CONFIRMED.
+    const visit = await tx.homeVisit.create({
+      data: {
+        bookingId: booking.id,
+        status: "ASSIGNED",
+        assignedAt: new Date(),
+      },
+    });
+    await tx.homeVisitStatusHistory.create({
+      data: {
+        homeVisitId: visit.id,
+        fromStatus: "REQUESTED",
+        toStatus: "ASSIGNED",
+        changedByUserId: userId,
+      },
+    });
+    await tx.bookingStatusHistory.create({
+      data: {
+        bookingId: booking.id,
+        fromStatus: "REQUESTED",
+        toStatus: "ACCEPTED",
+        changedByUserId: userId,
+        note: "Awaiting therapist confirmation",
+      },
+    });
+  }
+  return booking;
+}
+
 export async function createBooking(
   input: CreateBookingInput,
   reqUser: { sub: string; role: string; clinicId: string | null },
-  idempotencyKey?: string
+  idempotencyKey?: string,
 ): Promise<BookingOutput> {
   // Validate patient
   const patientId = await getPatientIdFromUser(reqUser);
@@ -541,24 +577,30 @@ export async function createBooking(
     const existing = await checkIdempotencyKey(idempotencyKey, reqUser.sub);
 
     if (existing) {
-      if (existing.status === "completed" && existing.bookingId && existing.responseBody) {
+      if (
+        existing.status === "completed" &&
+        existing.bookingId &&
+        existing.responseBody
+      ) {
         // Return cached successful response
-        return existing.responseBody;
+        return existing.responseBody as unknown as BookingOutput;
       }
 
       if (existing.status === "pending") {
         // Concurrent request with same key - reject to prevent duplicate processing
         throw ApiError.conflict(
           "IDEMPOTENCY_CONFLICT",
-          "Request with this idempotency key is already being processed"
+          "Request with this idempotency key is already being processed",
         );
       }
 
       if (existing.status === "failed") {
         // Previous attempt failed, allow retry by deleting the failed record
-        await prisma.idempotencyKey.delete({
+        await prisma.idempotencyKey.deleteMany({
           where: {
-            key_userId: { key: idempotencyKey, userId: reqUser.sub },
+            key: idempotencyKey,
+            userId: reqUser.sub,
+            status: "failed",
           },
         });
         // Continue with new request
@@ -571,175 +613,188 @@ export async function createBooking(
 
   try {
     // Parse date and time to create scheduledStart and scheduledEnd
-  const requestDate = new Date(input.date);
-  const [startHours, startMinutes] = input.startTime.split(":").map(Number);
-  const scheduledStart = new Date(requestDate);
-  scheduledStart.setHours(startHours, startMinutes, 0, 0);
+    const scheduledStart = homeStart(input.date, input.startTime);
+    const scheduledEnd = new Date(
+      scheduledStart.getTime() + input.durationMinutes * 60_000,
+    );
 
-  const scheduledEnd = new Date(scheduledStart);
-  scheduledEnd.setMinutes(scheduledEnd.getMinutes() + input.durationMinutes);
-
-  // Validate the requested time is in the future
-  if (scheduledStart <= new Date()) {
-    throw ApiError.badRequest("INVALID_DATE", "Booking date/time must be in the future");
-  }
-
-  // Validate duration is reasonable (already validated by Zod, but double-check)
-  if (input.durationMinutes < 15 || input.durationMinutes > 480) {
-    throw ApiError.badRequest("INVALID_DURATION", "Duration must be between 15 and 480 minutes");
-  }
-
-  // Validate booking creation (physiotherapist, service, address, etc.)
-  const { physiotherapist, service, patientAddress } = await validateBookingCreation(patientId, input);
-
-  // Check availability using existing availability module
-  const availabilityCheck = await checkAvailability({
-    date: input.date,
-    startTime: input.startTime,
-    durationMinutes: input.durationMinutes,
-  });
-
-  if (!availabilityCheck.available) {
-    throw ApiError.conflict("NOT_AVAILABLE", "Physiotherapist is not available at the requested time");
-  }
-
-  // Check for double-booking conflicts
-  await checkBookingConflict(physiotherapist.id, scheduledStart, scheduledEnd);
-
-  // Create booking and initial status history in a transaction
-  const result = await prisma.$transaction(async (tx) => {
-    // Double-check for conflicts within transaction (race condition protection)
-    const conflict = await tx.booking.findFirst({
-      where: {
-        physiotherapistId: physiotherapist.id,
-        status: {
-          in: ["REQUESTED", "ACCEPTED", "CONFIRMED"],
-        },
-        scheduledStart: { lt: scheduledEnd },
-        scheduledEnd: { gt: scheduledStart },
-      },
-    });
-
-    if (conflict) {
-      throw ApiError.conflict("BOOKING_CONFLICT", "Physiotherapist has an overlapping booking");
+    // Validate the requested time is in the future
+    if (scheduledStart <= new Date()) {
+      throw ApiError.badRequest(
+        "INVALID_DATE",
+        "Booking date/time must be in the future",
+      );
     }
 
-    // Create the booking
-    const booking = await tx.booking.create({
-      data: {
-        patientId,
-        physiotherapistId: physiotherapist.id,
-        serviceId: service.id,
-        patientAddressId: patientAddress?.id ?? null,
-        clinicId: physiotherapist.clinicId,
-        visitType: input.visitType,
+    // Validate duration is reasonable (already validated by Zod, but double-check)
+    if (input.durationMinutes < 15 || input.durationMinutes > 480) {
+      throw ApiError.badRequest(
+        "INVALID_DURATION",
+        "Duration must be between 15 and 480 minutes",
+      );
+    }
+
+    // Validate booking creation (physiotherapist, service, address, etc.)
+    const { physiotherapist, service, patientAddress } =
+      await validateBookingCreation(patientId, input);
+
+    if (input.visitType === "HOME_VISIT" && patientAddress) {
+      const match = await checkPhysiotherapistEligibility(
+        physiotherapist.id,
+        service.id,
+        patientAddress.id,
+        scheduledStart,
+        input.durationMinutes,
+      );
+      if (!match.eligible) {
+        throw ApiError.conflict(
+          "NOT_AVAILABLE",
+          "This therapist is no longer available for this visit. Search again.",
+        );
+      }
+    } else {
+      const availability = await checkAvailability(input, physiotherapist.id);
+      if (!availability.available) {
+        throw ApiError.conflict(
+          "NOT_AVAILABLE",
+          "Physiotherapist is not available at the requested time",
+        );
+      }
+    }
+
+    // Check for double-booking conflicts
+    await checkBookingConflict(
+      physiotherapist.id,
+      scheduledStart,
+      scheduledEnd,
+    );
+
+    // Create booking and initial status history in a transaction
+    const result = await prisma.$transaction(async (tx) => {
+      // Lock the therapist row before checking again. Two concurrent requests
+      // must not both see the same free time and create competing bookings.
+      await tx.$queryRaw`SELECT id FROM physiotherapists WHERE id = ${physiotherapist.id} FOR UPDATE`;
+      await requireWorkingDay(tx, physiotherapist.id, scheduledStart);
+      await ensureCallFree(
+        tx,
+        physiotherapist.id,
         scheduledStart,
         scheduledEnd,
-        durationMinutes: input.durationMinutes,
-        status: "REQUESTED",
-        patientNotes: input.notes,
-        bookingNotes: null,
-        cancellationReason: null,
-      },
-    });
-
-    // Create initial status history
-    await tx.bookingStatusHistory.create({
-      data: {
-        bookingId: booking.id,
-        fromStatus: null,
-        toStatus: "REQUESTED",
-        changedByUserId: reqUser.sub,
-        note: "Booking requested by patient",
-      },
-    });
-
-    return booking;
-  });
-
-  // Return the booking with relations
-  const bookingWithRelations = await prisma.booking.findUnique({
-    where: { id: result.id },
-    include: {
-      patient: {
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          email: true,
-          phone: true,
+      );
+      // Double-check for conflicts within transaction (race condition protection)
+      const conflict = await tx.booking.findFirst({
+        where: {
+          physiotherapistId: physiotherapist.id,
+          status: {
+            in: occupiedStatuses,
+          },
+          scheduledStart: { lt: scheduledEnd },
+          scheduledEnd: { gt: scheduledStart },
         },
-      },
-      physiotherapist: {
-        select: {
-          id: true,
-          displayName: true,
-          user: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              phone: true,
+      });
+
+      if (conflict) {
+        throw ApiError.conflict(
+          "BOOKING_CONFLICT",
+          "Physiotherapist has an overlapping booking",
+        );
+      }
+
+      return insertBooking(tx, input, patientId, reqUser.sub, physiotherapist, scheduledStart, scheduledEnd);
+    });
+
+    // Return the booking with relations
+    const bookingWithRelations = await prisma.booking.findUnique({
+      where: { id: result.id },
+      include: {
+        patient: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+          },
+        },
+        physiotherapist: {
+          select: {
+            id: true,
+            displayName: true,
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+              },
             },
           },
         },
-      },
-      service: {
-        select: {
-          id: true,
-          name: true,
-          visitType: true,
+        service: {
+          select: {
+            id: true,
+            name: true,
+            visitType: true,
+          },
+        },
+        patientAddress: {
+          select: {
+            id: true,
+            label: true,
+            addressLine1: true,
+            addressLine2: true,
+            city: true,
+            state: true,
+            postalCode: true,
+          },
+        },
+        statusHistory: {
+          orderBy: { createdAt: "asc" },
         },
       },
-      patientAddress: {
-        select: {
-          id: true,
-          label: true,
-          addressLine1: true,
-          addressLine2: true,
-          city: true,
-          state: true,
-          postalCode: true,
-        },
-      },
-      statusHistory: {
-        orderBy: { createdAt: "asc" },
-      },
-    },
-  });
+    });
 
-  if (!bookingWithRelations) {
-    throw ApiError.internal("BOOKING_NOT_FOUND", "Booking created but not found");
+    if (!bookingWithRelations) {
+      throw ApiError.internal(
+        "BOOKING_NOT_FOUND",
+        "Booking created but not found",
+      );
+    }
+
+    const response = {
+      ...bookingWithRelations,
+      statusHistory: getBookingStatusHistoryOutput(
+        bookingWithRelations.statusHistory,
+      ),
+    };
+
+    // Complete idempotency key if provided
+    if (idempotencyKey) {
+      await completeIdempotencyKey(
+        idempotencyKey,
+        reqUser.sub,
+        result.id,
+        response,
+      );
+    }
+
+    return response;
+  } catch (error) {
+    // Mark idempotency key as failed on error
+    if (idempotencyKey) {
+      await failIdempotencyKey(idempotencyKey, reqUser.sub);
+    }
+    throw error;
   }
-
-  const response = {
-    ...bookingWithRelations,
-    statusHistory: getBookingStatusHistoryOutput(bookingWithRelations.statusHistory),
-  };
-
-  // Complete idempotency key if provided
-  if (idempotencyKey) {
-    await completeIdempotencyKey(idempotencyKey, reqUser.sub, result.id, response);
-  }
-
-  return response;
-} catch (error) {
-  // Mark idempotency key as failed on error
-  if (idempotencyKey) {
-    await failIdempotencyKey(idempotencyKey, reqUser.sub);
-  }
-  throw error;
-}
-
 }
 
 export async function getPatientBookings(
   query: ListBookingsQuery,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<PaginatedBookings> {
   const patientId = await getPatientIdFromUser(reqUser);
 
-  const where: any = { patientId };
+  const where: Prisma.BookingWhereInput = { patientId };
 
   if (query.status) {
     where.status = query.status;
@@ -753,6 +808,16 @@ export async function getPatientBookings(
     prisma.booking.findMany({
       where,
       include: {
+        clinic: {
+          select: {
+            id: true,
+            name: true,
+            address: true,
+            city: true,
+            state: true,
+            postalCode: true,
+          },
+        },
         patient: {
           select: {
             id: true,
@@ -819,9 +884,9 @@ export async function getPatientBookings(
 
 export async function getBookingById(
   params: BookingIdParam,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<BookingOutput> {
-  const { booking } = await validateBookingAccess(reqUser, params.id);
+  await validateBookingAccess(reqUser, params.id);
 
   const bookingWithRelations = await prisma.booking.findUnique({
     where: { id: params.id },
@@ -879,13 +944,20 @@ export async function getBookingById(
 
   return {
     ...bookingWithRelations,
-    statusHistory: getBookingStatusHistoryOutput(bookingWithRelations.statusHistory),
+    statusHistory: getBookingStatusHistoryOutput(
+      bookingWithRelations.statusHistory,
+    ),
   };
 }
 
 // Statuses from which a booking may still be cancelled or rescheduled.
 // Terminal states (COMPLETED, CANCELLED, DECLINED, NO_SHOW, EXPIRED) are excluded.
-const MUTABLE_BOOKING_STATUSES = ["REQUESTED", "ACCEPTED", "CONFIRMED"] as const;
+const MUTABLE_BOOKING_STATUSES = [
+  "REQUESTED",
+  "ACCEPTED",
+  "CONFIRMED",
+  "RESCHEDULED",
+] as const;
 
 /**
  * REQUESTED/ACCEPTED/CONFIRMED -> CANCELLED
@@ -903,7 +975,7 @@ const MUTABLE_BOOKING_STATUSES = ["REQUESTED", "ACCEPTED", "CONFIRMED"] as const
 export async function cancelBooking(
   params: BookingIdParam,
   input: CancelBookingInput,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<BookingOutput> {
   const booking = await prisma.booking.findUnique({
     where: { id: params.id },
@@ -913,6 +985,7 @@ export async function cancelBooking(
       physiotherapistId: true,
       clinicId: true,
       status: true,
+      homeVisit: { select: { id: true } },
       patient: { select: { userId: true } },
     },
   });
@@ -927,7 +1000,10 @@ export async function cancelBooking(
   if (role === "PATIENT") {
     authorized = booking.patient?.userId === userId;
   } else if (role === "PHYSIOTHERAPIST") {
-    const physio = await prisma.physiotherapist.findUnique({ where: { userId }, select: { id: true } });
+    const physio = await prisma.physiotherapist.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
     authorized = !!physio && physio.id === booking.physiotherapistId;
   } else if ((role === "CLINIC_ADMIN" || role === "RECEPTIONIST") && clinicId) {
     authorized = booking.clinicId === clinicId;
@@ -936,17 +1012,33 @@ export async function cancelBooking(
     throw ApiError.forbidden("FORBIDDEN", "Cannot cancel this booking");
   }
 
-  if (!MUTABLE_BOOKING_STATUSES.includes(booking.status as (typeof MUTABLE_BOOKING_STATUSES)[number])) {
+  if (
+    !MUTABLE_BOOKING_STATUSES.includes(
+      booking.status as (typeof MUTABLE_BOOKING_STATUSES)[number],
+    )
+  ) {
     throw ApiError.badRequest(
       "INVALID_STATUS",
-      `Cannot cancel booking with status ${booking.status}`
+      `Cannot cancel booking with status ${booking.status}`,
     );
   }
 
+  if (booking.homeVisit) {
+    await cancelHomeVisit(params.id, reqUser, input.reason);
+    return getBookingById(params, reqUser);
+  }
+
   await prisma.$transaction(async (tx) => {
-    const current = await tx.booking.findUnique({ where: { id: params.id }, select: { status: true } });
-    if (!current || current.status !== booking.status) {
-      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot cancel");
+    await lockProvider(tx, booking.physiotherapistId);
+    const current = await tx.booking.findUnique({
+      where: { id: params.id },
+      select: { status: true, physiotherapistId: true },
+    });
+    if (!current || current.physiotherapistId !== booking.physiotherapistId || current.status !== booking.status) {
+      throw ApiError.conflict(
+        "STATUS_CHANGED",
+        "Booking status has changed, cannot cancel",
+      );
     }
 
     await tx.booking.update({
@@ -983,7 +1075,7 @@ export async function cancelBooking(
 export async function rescheduleBooking(
   params: BookingIdParam,
   input: RescheduleBookingInput,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<BookingOutput> {
   const booking = await prisma.booking.findUnique({
     where: { id: params.id },
@@ -993,6 +1085,7 @@ export async function rescheduleBooking(
       physiotherapistId: true,
       clinicId: true,
       status: true,
+      homeVisit: { select: { id: true } },
       durationMinutes: true,
       scheduledStart: true,
       scheduledEnd: true,
@@ -1010,7 +1103,10 @@ export async function rescheduleBooking(
   if (role === "PATIENT") {
     authorized = booking.patient?.userId === userId;
   } else if (role === "PHYSIOTHERAPIST") {
-    const physio = await prisma.physiotherapist.findUnique({ where: { userId }, select: { id: true } });
+    const physio = await prisma.physiotherapist.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
     authorized = !!physio && physio.id === booking.physiotherapistId;
   } else if ((role === "CLINIC_ADMIN" || role === "RECEPTIONIST") && clinicId) {
     authorized = booking.clinicId === clinicId;
@@ -1019,44 +1115,96 @@ export async function rescheduleBooking(
     throw ApiError.forbidden("FORBIDDEN", "Cannot reschedule this booking");
   }
 
-  if (!MUTABLE_BOOKING_STATUSES.includes(booking.status as (typeof MUTABLE_BOOKING_STATUSES)[number])) {
+  if (
+    !MUTABLE_BOOKING_STATUSES.includes(
+      booking.status as (typeof MUTABLE_BOOKING_STATUSES)[number],
+    )
+  ) {
     throw ApiError.badRequest(
       "INVALID_STATUS",
-      `Cannot reschedule booking with status ${booking.status}`
+      `Cannot reschedule booking with status ${booking.status}`,
+    );
+  }
+
+  if (booking.homeVisit) {
+    throw ApiError.badRequest(
+      "HOME_VISIT_RESCHEDULE",
+      "Cancel the existing home visit before requesting a new time.",
     );
   }
 
   const durationMinutes = input.durationMinutes ?? booking.durationMinutes;
 
   // Build the new scheduled window (same logic as createBooking).
-  const requestDate = new Date(input.date);
-  const [startHours, startMinutes] = input.startTime.split(":").map(Number);
-  const scheduledStart = new Date(requestDate);
-  scheduledStart.setHours(startHours, startMinutes, 0, 0);
-  const scheduledEnd = new Date(scheduledStart);
-  scheduledEnd.setMinutes(scheduledEnd.getMinutes() + durationMinutes);
+  const scheduledStart = homeStart(input.date, input.startTime);
+  const scheduledEnd = new Date(
+    scheduledStart.getTime() + durationMinutes * 60_000,
+  );
 
   if (scheduledStart <= new Date()) {
-    throw ApiError.badRequest("INVALID_DATE", "Booking date/time must be in the future");
+    throw ApiError.badRequest(
+      "INVALID_DATE",
+      "Booking date/time must be in the future",
+    );
   }
 
   // Re-check availability and conflicts for the NEW slot (excluding this booking).
-  const scheduledDate = scheduledStart.toISOString().split("T")[0];
-  const scheduledTime = scheduledStart.toTimeString().slice(0, 5);
-  const availabilityCheck = await checkAvailability({
-    date: scheduledDate,
-    startTime: scheduledTime,
-    durationMinutes,
-  });
+  const scheduledDate = indiaDay(scheduledStart);
+  const scheduledTime = indiaTime(scheduledStart);
+  const availabilityCheck = await checkAvailability(
+    {
+      date: scheduledDate,
+      startTime: scheduledTime,
+      durationMinutes,
+    },
+    booking.physiotherapistId,
+  );
   if (!availabilityCheck.available) {
-    throw ApiError.conflict("NOT_AVAILABLE", "Physiotherapist is not available at the requested time");
+    throw ApiError.conflict(
+      "NOT_AVAILABLE",
+      "Physiotherapist is not available at the requested time",
+    );
   }
-  await checkBookingConflict(booking.physiotherapistId, scheduledStart, scheduledEnd, params.id);
+  await checkBookingConflict(
+    booking.physiotherapistId,
+    scheduledStart,
+    scheduledEnd,
+    params.id,
+  );
 
   await prisma.$transaction(async (tx) => {
-    const current = await tx.booking.findUnique({ where: { id: params.id }, select: { status: true } });
-    if (!current || current.status !== booking.status) {
-      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot reschedule");
+    await tx.$queryRaw`SELECT id FROM physiotherapists WHERE id = ${booking.physiotherapistId} FOR UPDATE`;
+      await requireWorkingDay(tx, booking.physiotherapistId, scheduledStart);
+    await ensureCallFree(
+      tx,
+      booking.physiotherapistId,
+      scheduledStart,
+      scheduledEnd,
+    );
+    const overlap = await tx.booking.findFirst({
+      where: {
+        id: { not: params.id },
+        physiotherapistId: booking.physiotherapistId,
+        status: { in: occupiedStatuses },
+        scheduledStart: { lt: scheduledEnd },
+        scheduledEnd: { gt: scheduledStart },
+      },
+      select: { id: true },
+    });
+    if (overlap)
+      throw ApiError.conflict(
+        "BOOKING_CONFLICT",
+        "This slot has just been booked.",
+      );
+    const current = await tx.booking.findUnique({
+      where: { id: params.id },
+      select: { status: true, physiotherapistId: true },
+    });
+    if (!current || current.physiotherapistId !== booking.physiotherapistId || current.status !== booking.status) {
+      throw ApiError.conflict(
+        "STATUS_CHANGED",
+        "Booking status has changed, cannot reschedule",
+      );
     }
 
     await tx.booking.update({
@@ -1085,11 +1233,11 @@ export async function rescheduleBooking(
 
 export async function getPhysiotherapistRequests(
   query: ListBookingsQuery,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<PaginatedBookings> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const where: any = {
+  const where: Prisma.BookingWhereInput = {
     physiotherapistId,
     status: "REQUESTED",
   };
@@ -1102,6 +1250,16 @@ export async function getPhysiotherapistRequests(
     prisma.booking.findMany({
       where,
       include: {
+        clinic: {
+          select: {
+            id: true,
+            name: true,
+            address: true,
+            city: true,
+            state: true,
+            postalCode: true,
+          },
+        },
         patient: {
           select: {
             id: true,
@@ -1168,11 +1326,11 @@ export async function getPhysiotherapistRequests(
 
 export async function getPhysiotherapistAssignedBookings(
   query: ListBookingsQuery,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<PaginatedBookings> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const where: any = {
+  const where: Prisma.BookingWhereInput = {
     physiotherapistId,
     status: {
       in: ["ACCEPTED", "CONFIRMED", "COMPLETED", "NO_SHOW", "RESCHEDULED"],
@@ -1191,6 +1349,16 @@ export async function getPhysiotherapistAssignedBookings(
     prisma.booking.findMany({
       where,
       include: {
+        clinic: {
+          select: {
+            id: true,
+            name: true,
+            address: true,
+            city: true,
+            state: true,
+            postalCode: true,
+          },
+        },
         patient: {
           select: {
             id: true,
@@ -1257,7 +1425,7 @@ export async function getPhysiotherapistAssignedBookings(
 
 export async function acceptBooking(
   params: BookingIdParam,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<BookingOutput> {
   // Only physiotherapists can accept bookings
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
@@ -1281,36 +1449,51 @@ export async function acceptBooking(
 
   // Verify the booking belongs to this physiotherapist
   if (booking.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot accept another physiotherapist's booking");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot accept another physiotherapist's booking",
+    );
   }
 
   // Verify booking is in REQUESTED status
   if (booking.status !== "REQUESTED") {
     throw ApiError.badRequest(
       "INVALID_STATUS",
-      `Cannot accept booking with status ${booking.status}. Only REQUESTED bookings can be accepted.`
+      `Cannot accept booking with status ${booking.status}. Only REQUESTED bookings can be accepted.`,
     );
   }
 
   // Re-check availability using existing availability module
-  const scheduledDate = booking.scheduledStart.toISOString().split("T")[0];
-  const scheduledTime = booking.scheduledStart.toTimeString().slice(0, 5);
-  const availabilityCheck = await checkAvailability({
-    date: scheduledDate,
-    startTime: scheduledTime,
-    durationMinutes: booking.durationMinutes,
-  });
+  const scheduledDate = indiaDay(booking.scheduledStart);
+  const scheduledTime = indiaTime(booking.scheduledStart);
+  const availabilityCheck = await checkAvailability(
+    {
+      date: scheduledDate,
+      startTime: scheduledTime,
+      durationMinutes: booking.durationMinutes,
+    },
+    physiotherapistId,
+  );
 
   if (!availabilityCheck.available) {
-    throw ApiError.conflict("NOT_AVAILABLE", "Physiotherapist is no longer available at the requested time");
+    throw ApiError.conflict(
+      "NOT_AVAILABLE",
+      "Physiotherapist is no longer available at the requested time",
+    );
   }
 
   // Re-check for double-booking conflicts (exclude this booking so it does not
   // conflict with itself; other overlapping bookings are still detected)
-  await checkBookingConflict(physiotherapistId, booking.scheduledStart, booking.scheduledEnd, params.id);
+  await checkBookingConflict(
+    physiotherapistId,
+    booking.scheduledStart,
+    booking.scheduledEnd,
+    params.id,
+  );
 
   // Perform acceptance in a transaction
-  const updatedBooking = await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
+    await guardVisit(tx, params.id, physiotherapistId);
     // Double-check status hasn't changed (race condition protection)
     const currentBooking = await tx.booking.findUnique({
       where: { id: params.id },
@@ -1318,7 +1501,10 @@ export async function acceptBooking(
     });
 
     if (!currentBooking || currentBooking.status !== "REQUESTED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot accept");
+      throw ApiError.conflict(
+        "STATUS_CHANGED",
+        "Booking status has changed, cannot accept",
+      );
     }
 
     // Update booking status to ACCEPTED
@@ -1354,10 +1540,13 @@ export async function acceptBooking(
  */
 export async function expireBooking(
   params: BookingIdParam,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<BookingOutput> {
   if (reqUser.role !== "PLATFORM_ADMIN") {
-    throw ApiError.forbidden("FORBIDDEN", "Only platform admin can expire bookings");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Only platform admin can expire bookings",
+    );
   }
 
   const booking = await prisma.booking.findUnique({
@@ -1372,7 +1561,7 @@ export async function expireBooking(
   if (booking.status !== "REQUESTED") {
     throw ApiError.badRequest(
       "INVALID_STATUS",
-      `Cannot expire booking with status ${booking.status}. Only REQUESTED bookings can be expired.`
+      `Cannot expire booking with status ${booking.status}. Only REQUESTED bookings can be expired.`,
     );
   }
 
@@ -1383,7 +1572,10 @@ export async function expireBooking(
     });
 
     if (!currentBooking || currentBooking.status !== "REQUESTED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot expire");
+      throw ApiError.conflict(
+        "STATUS_CHANGED",
+        "Booking status has changed, cannot expire",
+      );
     }
 
     await tx.booking.update({
@@ -1411,7 +1603,7 @@ export async function expireBooking(
  */
 export async function confirmBooking(
   params: BookingIdParam,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<BookingOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -1425,13 +1617,16 @@ export async function confirmBooking(
   }
 
   if (booking.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot confirm another physiotherapist's booking");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot confirm another physiotherapist's booking",
+    );
   }
 
   if (booking.status !== "ACCEPTED") {
     throw ApiError.badRequest(
       "INVALID_STATUS",
-      `Cannot confirm booking with status ${booking.status}. Only ACCEPTED bookings can be confirmed.`
+      `Cannot confirm booking with status ${booking.status}. Only ACCEPTED bookings can be confirmed.`,
     );
   }
 
@@ -1442,7 +1637,10 @@ export async function confirmBooking(
     });
 
     if (!currentBooking || currentBooking.status !== "ACCEPTED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot confirm");
+      throw ApiError.conflict(
+        "STATUS_CHANGED",
+        "Booking status has changed, cannot confirm",
+      );
     }
 
     await tx.booking.update({
@@ -1470,7 +1668,7 @@ export async function confirmBooking(
  */
 export async function markNoShow(
   params: BookingIdParam,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<BookingOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -1484,13 +1682,16 @@ export async function markNoShow(
   }
 
   if (booking.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot mark no-show for another physiotherapist's booking");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot mark no-show for another physiotherapist's booking",
+    );
   }
 
   if (booking.status !== "CONFIRMED") {
     throw ApiError.badRequest(
       "INVALID_STATUS",
-      `Cannot mark no-show for booking with status ${booking.status}. Only CONFIRMED bookings can be marked as NO_SHOW.`
+      `Cannot mark no-show for booking with status ${booking.status}. Only CONFIRMED bookings can be marked as NO_SHOW.`,
     );
   }
 
@@ -1501,7 +1702,10 @@ export async function markNoShow(
     });
 
     if (!currentBooking || currentBooking.status !== "CONFIRMED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot mark no-show");
+      throw ApiError.conflict(
+        "STATUS_CHANGED",
+        "Booking status has changed, cannot mark no-show",
+      );
     }
 
     await tx.booking.update({
@@ -1529,7 +1733,7 @@ export async function markNoShow(
  */
 export async function completeBooking(
   params: BookingIdParam,
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<BookingOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -1543,13 +1747,16 @@ export async function completeBooking(
   }
 
   if (booking.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot complete another physiotherapist's booking");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot complete another physiotherapist's booking",
+    );
   }
 
   if (booking.status !== "CONFIRMED") {
     throw ApiError.badRequest(
       "INVALID_STATUS",
-      `Cannot complete booking with status ${booking.status}. Only CONFIRMED bookings can be completed.`
+      `Cannot complete booking with status ${booking.status}. Only CONFIRMED bookings can be completed.`,
     );
   }
 
@@ -1560,7 +1767,10 @@ export async function completeBooking(
     });
 
     if (!currentBooking || currentBooking.status !== "CONFIRMED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot complete");
+      throw ApiError.conflict(
+        "STATUS_CHANGED",
+        "Booking status has changed, cannot complete",
+      );
     }
 
     await tx.booking.update({
@@ -1585,7 +1795,7 @@ export async function completeBooking(
 export async function declineBooking(
   params: BookingIdParam,
   input: { reason?: string | null },
-  reqUser: { sub: string; role: string; clinicId: string | null }
+  reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<BookingOutput> {
   // Only physiotherapists can decline bookings
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
@@ -1606,19 +1816,23 @@ export async function declineBooking(
 
   // Verify the booking belongs to this physiotherapist
   if (booking.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot decline another physiotherapist's booking");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot decline another physiotherapist's booking",
+    );
   }
 
   // Verify booking is in REQUESTED status
   if (booking.status !== "REQUESTED") {
     throw ApiError.badRequest(
       "INVALID_STATUS",
-      `Cannot decline booking with status ${booking.status}. Only REQUESTED bookings can be declined.`
+      `Cannot decline booking with status ${booking.status}. Only REQUESTED bookings can be declined.`,
     );
   }
 
   // Perform decline in a transaction
   await prisma.$transaction(async (tx) => {
+    await guardVisit(tx, params.id, physiotherapistId);
     // Double-check status hasn't changed (race condition protection)
     const currentBooking = await tx.booking.findUnique({
       where: { id: params.id },
@@ -1626,7 +1840,10 @@ export async function declineBooking(
     });
 
     if (!currentBooking || currentBooking.status !== "REQUESTED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot decline");
+      throw ApiError.conflict(
+        "STATUS_CHANGED",
+        "Booking status has changed, cannot decline",
+      );
     }
 
     // Update booking status to DECLINED

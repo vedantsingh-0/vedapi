@@ -1,6 +1,8 @@
+import { useRunningLate, usePastStart } from "@/visits/useRunningLate";
 import type { AssignedBooking, AssignedHomeVisit } from "@/schedule/types";
 import {
   availableHomeVisitActions,
+  canReportMissedVisit,
   describeDay,
   formatLocalTime,
   type HomeVisitAction,
@@ -57,11 +59,45 @@ function statusBadge(status: string): string {
   return map[status] ?? "bg-gray-100 text-gray-700";
 }
 
-function StatusBadge({ status }: { status: string }) {
+function StatusBadge({ status, start }: { status: string; start?: string }) {
+  const late = useRunningLate(status, start ?? "", !!start);
   return (
-    <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusBadge(status)}`}>
-      {status.replace(/_/g, " ")}
+    <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${late ? "bg-amber-100 text-amber-800" : statusBadge(status)}`}>
+      {late ? "Running late" : status.replace(/_/g, " ")}
     </span>
+  );
+}
+
+function VisitActions({ visit, busyVisitId, onAction }: {
+  visit: AssignedHomeVisit;
+  busyVisitId: string | null;
+  onAction: ScheduleViewProps["onAction"];
+}) {
+  const eligible = canReportMissedVisit(visit.status, visit.booking.status);
+  const pastStart = usePastStart(visit.booking.scheduledStart, eligible);
+  const actions = availableHomeVisitActions(visit.status, pastStart);
+  if (!actions.length) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {actions.map((action) => (
+        <button
+          key={action.slug}
+          type="button"
+          disabled={busyVisitId !== null}
+          onClick={() => {
+            if (action.slug === "no-show" && !window.confirm(
+              "Mark this visit as a no-show? This releases the slot and stops location sharing.",
+            )) return;
+            onAction(visit, action);
+          }}
+          className={action.slug === "on-the-way" || action.slug === "no-show"
+            ? "rounded-md border border-blue-600 px-3 py-1.5 text-sm font-medium text-blue-700 disabled:opacity-60"
+            : "rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"}
+        >
+          {busyVisitId === visit.id ? "Working..." : action.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -220,7 +256,6 @@ export function ScheduleView({
               ) : (
                 <ul className="divide-y divide-gray-100 border border-gray-100 rounded-md">
                   {homeVisits.map((hv) => {
-                    const actions = canAct ? availableHomeVisitActions(hv.status) : [];
                     return (
                       <li key={hv.id} className="p-4">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -242,22 +277,10 @@ export function ScheduleView({
                               {hv.booking.durationMinutes} min &middot; Home visit
                             </p>
                           </div>
-                          <StatusBadge status={hv.status} />
+                          <StatusBadge status={hv.status} start={hv.booking.scheduledStart} />
                         </div>
-                        {actions.length > 0 && (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {actions.map((action) => (
-                              <button
-                                  key={action.slug}
-                                  type="button"
-                                  disabled={busyVisitId !== null}
-                                  onClick={() => onAction(hv, action)}
-                                  className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"
-                                >
-                                  {busyVisitId === hv.id ? "Working..." : action.label}
-                                </button>
-                            ))}
-                          </div>
+                        {canAct && (
+                          <VisitActions visit={hv} busyVisitId={busyVisitId} onAction={onAction} />
                         )}
                       </li>
                     );

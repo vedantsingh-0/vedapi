@@ -1,6 +1,8 @@
+import type { Prisma } from "@prisma/client";
+import { calendarDate } from "./india-time.js";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import {
+import type {
   CreateAvailabilitySlotInput,
   UpdateAvailabilitySlotInput,
   ListAvailabilitySlotsQuery,
@@ -15,7 +17,14 @@ import {
 export interface AvailabilitySlotOutput {
   id: string;
   physiotherapistId: string;
-  dayOfWeek: "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY";
+  dayOfWeek:
+    | "MONDAY"
+    | "TUESDAY"
+    | "WEDNESDAY"
+    | "THURSDAY"
+    | "FRIDAY"
+    | "SATURDAY"
+    | "SUNDAY";
   startTime: string;
   endTime: string;
   isActive: boolean;
@@ -42,9 +51,16 @@ export interface CheckAvailabilityResult {
   exceptions: AvailabilityExceptionOutput[];
 }
 
-async function getPhysiotherapistIdFromUser(reqUser: { sub: string; role: string; clinicId: string | null }): Promise<string> {
+async function getPhysiotherapistIdFromUser(reqUser: {
+  sub: string;
+  role: string;
+  clinicId: string | null;
+}): Promise<string> {
   if (reqUser.role !== "PHYSIOTHERAPIST") {
-    throw ApiError.forbidden("FORBIDDEN", "Only physiotherapists can manage their availability");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Only physiotherapists can manage their availability",
+    );
   }
 
   const physiotherapist = await prisma.physiotherapist.findUnique({
@@ -53,7 +69,10 @@ async function getPhysiotherapistIdFromUser(reqUser: { sub: string; role: string
   });
 
   if (!physiotherapist) {
-    throw ApiError.notFound("PHYSIOTHERAPIST_NOT_FOUND", "Physiotherapist profile not found");
+    throw ApiError.notFound(
+      "PHYSIOTHERAPIST_NOT_FOUND",
+      "Physiotherapist profile not found",
+    );
   }
 
   return physiotherapist.id;
@@ -64,7 +83,12 @@ function parseTimeToMinutes(timeStr: string): number {
   return hours * 60 + minutes;
 }
 
-function isTimeOverlap(start1: number, end1: number, start2: number, end2: number): boolean {
+function isTimeOverlap(
+  start1: number,
+  end1: number,
+  start2: number,
+  end2: number,
+): boolean {
   return start1 < end2 && start2 < end1;
 }
 
@@ -73,12 +97,12 @@ async function checkSlotOverlap(
   dayOfWeek: string,
   startTime: string,
   endTime: string,
-  excludeId?: string
+  excludeId?: string,
 ): Promise<void> {
   const existingSlots = await prisma.availabilitySlot.findMany({
     where: {
       physiotherapistId,
-      dayOfWeek: dayOfWeek as any,
+      dayOfWeek: dayOfWeek as AvailabilitySlotOutput["dayOfWeek"],
       isActive: true,
       ...(excludeId ? { id: { not: excludeId } } : {}),
     },
@@ -94,7 +118,7 @@ async function checkSlotOverlap(
     if (isTimeOverlap(newStart, newEnd, existingStart, existingEnd)) {
       throw ApiError.conflict(
         "OVERLAPPING_AVAILABILITY",
-        `Overlapping availability slot exists for ${dayOfWeek} ${slot.startTime}-${slot.endTime}`
+        `Overlapping availability slot exists for ${dayOfWeek} ${slot.startTime}-${slot.endTime}`,
       );
     }
   }
@@ -105,15 +129,12 @@ async function checkExceptionOverlap(
   date: Date,
   startTime: string | null,
   endTime: string | null,
-  excludeId?: string
+  excludeId?: string,
 ): Promise<void> {
   const existingExceptions = await prisma.availabilityException.findMany({
     where: {
       physiotherapistId,
-      date: {
-        gte: new Date(date.setHours(0, 0, 0, 0)),
-        lt: new Date(date.setHours(23, 59, 59, 999)),
-      },
+      date: { gte: date, lt: new Date(+date + 86_400_000) },
       isActive: true,
       ...(excludeId ? { id: { not: excludeId } } : {}),
     },
@@ -129,7 +150,7 @@ async function checkExceptionOverlap(
     if (isTimeOverlap(newStart, newEnd, existingStart, existingEnd)) {
       throw ApiError.conflict(
         "OVERLAPPING_EXCEPTION",
-        `Overlapping exception exists for this date: ${exc.startTime || "00:00"}-${exc.endTime || "23:59"}`
+        `Overlapping exception exists for this date: ${exc.startTime || "00:00"}-${exc.endTime || "23:59"}`,
       );
     }
   }
@@ -137,7 +158,7 @@ async function checkExceptionOverlap(
 
 export async function listAvailabilitySlots(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  query: ListAvailabilitySlotsQuery
+  query: ListAvailabilitySlotsQuery,
 ): Promise<{
   slots: AvailabilitySlotOutput[];
   total: number;
@@ -147,7 +168,7 @@ export async function listAvailabilitySlots(
 }> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const where: any = { physiotherapistId };
+  const where: Prisma.AvailabilitySlotWhereInput = { physiotherapistId };
 
   if (query.dayOfWeek) {
     where.dayOfWeek = query.dayOfWeek;
@@ -182,20 +203,30 @@ export async function listAvailabilitySlots(
 
 export async function createAvailabilitySlot(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  input: CreateAvailabilitySlotInput
+  input: CreateAvailabilitySlotInput,
 ): Promise<AvailabilitySlotOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  if (parseTimeToMinutes(input.startTime) >= parseTimeToMinutes(input.endTime)) {
-    throw ApiError.badRequest("INVALID_TIME_RANGE", "End time must be after start time");
+  if (
+    parseTimeToMinutes(input.startTime) >= parseTimeToMinutes(input.endTime)
+  ) {
+    throw ApiError.badRequest(
+      "INVALID_TIME_RANGE",
+      "End time must be after start time",
+    );
   }
 
-  await checkSlotOverlap(physiotherapistId, input.dayOfWeek, input.startTime, input.endTime);
+  await checkSlotOverlap(
+    physiotherapistId,
+    input.dayOfWeek,
+    input.startTime,
+    input.endTime,
+  );
 
   const slot = await prisma.availabilitySlot.create({
     data: {
       physiotherapistId,
-      dayOfWeek: input.dayOfWeek as any,
+      dayOfWeek: input.dayOfWeek,
       startTime: input.startTime,
       endTime: input.endTime,
       isActive: input.isActive ?? true,
@@ -208,7 +239,7 @@ export async function createAvailabilitySlot(
 export async function updateAvailabilitySlot(
   reqUser: { sub: string; role: string; clinicId: string | null },
   params: AvailabilitySlotIdParam,
-  input: UpdateAvailabilitySlotInput
+  input: UpdateAvailabilitySlotInput,
 ): Promise<AvailabilitySlotOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -217,11 +248,17 @@ export async function updateAvailabilitySlot(
   });
 
   if (!existing) {
-    throw ApiError.notFound("AVAILABILITY_SLOT_NOT_FOUND", "Availability slot not found");
+    throw ApiError.notFound(
+      "AVAILABILITY_SLOT_NOT_FOUND",
+      "Availability slot not found",
+    );
   }
 
   if (existing.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot modify another physiotherapist's availability");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot modify another physiotherapist's availability",
+    );
   }
 
   const dayOfWeek = input.dayOfWeek ?? existing.dayOfWeek;
@@ -229,15 +266,24 @@ export async function updateAvailabilitySlot(
   const endTime = input.endTime ?? existing.endTime;
 
   if (parseTimeToMinutes(startTime) >= parseTimeToMinutes(endTime)) {
-    throw ApiError.badRequest("INVALID_TIME_RANGE", "End time must be after start time");
+    throw ApiError.badRequest(
+      "INVALID_TIME_RANGE",
+      "End time must be after start time",
+    );
   }
 
-  await checkSlotOverlap(physiotherapistId, dayOfWeek, startTime, endTime, params.id);
+  await checkSlotOverlap(
+    physiotherapistId,
+    dayOfWeek,
+    startTime,
+    endTime,
+    params.id,
+  );
 
   const updated = await prisma.availabilitySlot.update({
     where: { id: params.id },
     data: {
-      dayOfWeek: input.dayOfWeek as any,
+      dayOfWeek: input.dayOfWeek,
       startTime: input.startTime,
       endTime: input.endTime,
       isActive: input.isActive,
@@ -249,7 +295,7 @@ export async function updateAvailabilitySlot(
 
 export async function deleteAvailabilitySlot(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  params: AvailabilitySlotIdParam
+  params: AvailabilitySlotIdParam,
 ): Promise<void> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -258,11 +304,17 @@ export async function deleteAvailabilitySlot(
   });
 
   if (!existing) {
-    throw ApiError.notFound("AVAILABILITY_SLOT_NOT_FOUND", "Availability slot not found");
+    throw ApiError.notFound(
+      "AVAILABILITY_SLOT_NOT_FOUND",
+      "Availability slot not found",
+    );
   }
 
   if (existing.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot delete another physiotherapist's availability");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot delete another physiotherapist's availability",
+    );
   }
 
   await prisma.availabilitySlot.delete({ where: { id: params.id } });
@@ -270,7 +322,7 @@ export async function deleteAvailabilitySlot(
 
 export async function listAvailabilityExceptions(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  query: ListAvailabilityExceptionsQuery
+  query: ListAvailabilityExceptionsQuery,
 ): Promise<{
   exceptions: AvailabilityExceptionOutput[];
   total: number;
@@ -280,12 +332,13 @@ export async function listAvailabilityExceptions(
 }> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const where: any = { physiotherapistId };
+  const where: Prisma.AvailabilityExceptionWhereInput = { physiotherapistId };
 
   if (query.dateFrom || query.dateTo) {
-    where.date = {};
-    if (query.dateFrom) where.date.gte = new Date(query.dateFrom);
-    if (query.dateTo) where.date.lte = new Date(query.dateTo);
+    const date: Prisma.DateTimeFilter = {};
+    where.date = date;
+    if (query.dateFrom) date.gte = new Date(query.dateFrom);
+    if (query.dateTo) date.lte = new Date(query.dateTo);
   }
 
   if (query.type) {
@@ -321,18 +374,29 @@ export async function listAvailabilityExceptions(
 
 export async function createAvailabilityException(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  input: CreateAvailabilityExceptionInput
+  input: CreateAvailabilityExceptionInput,
 ): Promise<AvailabilityExceptionOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
-  const exceptionDate = new Date(input.date);
-  exceptionDate.setHours(0, 0, 0, 0);
+  const exceptionDate = calendarDate(input.date);
 
-  if (input.startTime && input.endTime && parseTimeToMinutes(input.startTime) >= parseTimeToMinutes(input.endTime)) {
-    throw ApiError.badRequest("INVALID_TIME_RANGE", "End time must be after start time");
+  if (
+    input.startTime &&
+    input.endTime &&
+    parseTimeToMinutes(input.startTime) >= parseTimeToMinutes(input.endTime)
+  ) {
+    throw ApiError.badRequest(
+      "INVALID_TIME_RANGE",
+      "End time must be after start time",
+    );
   }
 
-  await checkExceptionOverlap(physiotherapistId, exceptionDate, input.startTime ?? null, input.endTime ?? null);
+  await checkExceptionOverlap(
+    physiotherapistId,
+    exceptionDate,
+    input.startTime ?? null,
+    input.endTime ?? null,
+  );
 
   const exception = await prisma.availabilityException.create({
     data: {
@@ -340,7 +404,7 @@ export async function createAvailabilityException(
       date: exceptionDate,
       startTime: input.startTime,
       endTime: input.endTime,
-      type: input.type as any,
+      type: input.type,
       reason: input.reason,
       isActive: input.isActive ?? true,
     },
@@ -352,7 +416,7 @@ export async function createAvailabilityException(
 export async function updateAvailabilityException(
   reqUser: { sub: string; role: string; clinicId: string | null },
   params: AvailabilityExceptionIdParam,
-  input: UpdateAvailabilityExceptionInput
+  input: UpdateAvailabilityExceptionInput,
 ): Promise<AvailabilityExceptionOutput> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -361,32 +425,52 @@ export async function updateAvailabilityException(
   });
 
   if (!existing) {
-    throw ApiError.notFound("AVAILABILITY_EXCEPTION_NOT_FOUND", "Availability exception not found");
+    throw ApiError.notFound(
+      "AVAILABILITY_EXCEPTION_NOT_FOUND",
+      "Availability exception not found",
+    );
   }
 
   if (existing.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot modify another physiotherapist's exception");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot modify another physiotherapist's exception",
+    );
   }
 
-  const date = input.date ? new Date(input.date) : existing.date;
-  date.setHours(0, 0, 0, 0);
+  const date = calendarDate(input.date ?? existing.date.toISOString());
 
-  const startTime = input.startTime !== undefined ? input.startTime : existing.startTime;
-  const endTime = input.endTime !== undefined ? input.endTime : existing.endTime;
+  const startTime =
+    input.startTime !== undefined ? input.startTime : existing.startTime;
+  const endTime =
+    input.endTime !== undefined ? input.endTime : existing.endTime;
 
-  if (startTime && endTime && parseTimeToMinutes(startTime) >= parseTimeToMinutes(endTime)) {
-    throw ApiError.badRequest("INVALID_TIME_RANGE", "End time must be after start time");
+  if (
+    startTime &&
+    endTime &&
+    parseTimeToMinutes(startTime) >= parseTimeToMinutes(endTime)
+  ) {
+    throw ApiError.badRequest(
+      "INVALID_TIME_RANGE",
+      "End time must be after start time",
+    );
   }
 
-  await checkExceptionOverlap(physiotherapistId, date, startTime, endTime, params.id);
+  await checkExceptionOverlap(
+    physiotherapistId,
+    date,
+    startTime,
+    endTime,
+    params.id,
+  );
 
   const updated = await prisma.availabilityException.update({
     where: { id: params.id },
     data: {
-      date: input.date ? new Date(input.date) : undefined,
+      date: input.date ? date : undefined,
       startTime: input.startTime,
       endTime: input.endTime,
-      type: input.type as any,
+      type: input.type,
       reason: input.reason,
       isActive: input.isActive,
     },
@@ -397,7 +481,7 @@ export async function updateAvailabilityException(
 
 export async function deleteAvailabilityException(
   reqUser: { sub: string; role: string; clinicId: string | null },
-  params: AvailabilityExceptionIdParam
+  params: AvailabilityExceptionIdParam,
 ): Promise<void> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
 
@@ -406,37 +490,58 @@ export async function deleteAvailabilityException(
   });
 
   if (!existing) {
-    throw ApiError.notFound("AVAILABILITY_EXCEPTION_NOT_FOUND", "Availability exception not found");
+    throw ApiError.notFound(
+      "AVAILABILITY_EXCEPTION_NOT_FOUND",
+      "Availability exception not found",
+    );
   }
 
   if (existing.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot delete another physiotherapist's exception");
+    throw ApiError.forbidden(
+      "FORBIDDEN",
+      "Cannot delete another physiotherapist's exception",
+    );
   }
 
   await prisma.availabilityException.delete({ where: { id: params.id } });
 }
 
-function getDayOfWeek(date: Date): "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY" {
-  const days = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
-  return days[date.getDay()] as any;
+export function getDayOfWeek(
+  date: Date,
+):
+  | "MONDAY"
+  | "TUESDAY"
+  | "WEDNESDAY"
+  | "THURSDAY"
+  | "FRIDAY"
+  | "SATURDAY"
+  | "SUNDAY" {
+  const days = [
+    "SUNDAY",
+    "MONDAY",
+    "TUESDAY",
+    "WEDNESDAY",
+    "THURSDAY",
+    "FRIDAY",
+    "SATURDAY",
+  ] as const;
+  return days[date.getUTCDay()];
 }
 
-export async function checkAvailability(
-  query: CheckAvailabilityQuery
-): Promise<CheckAvailabilityResult> {
-  const requestDate = new Date(query.date);
+export async function workingDay(
+  date: string,
+  physiotherapistId?: string,
+  db: Pick<
+    typeof prisma,
+    "availabilitySlot" | "availabilityException"
+  > = prisma,
+) {
+  const requestDate = calendarDate(date);
   const dayOfWeek = getDayOfWeek(requestDate);
-
-  const startMinutes = parseTimeToMinutes(query.startTime);
-  const endMinutes = startMinutes + query.durationMinutes;
-
-  if (endMinutes > 24 * 60) {
-    throw ApiError.badRequest("INVALID_DURATION", "Duration extends past midnight");
-  }
-
-  const slots = await prisma.availabilitySlot.findMany({
+  const slots = await db.availabilitySlot.findMany({
     where: {
-      dayOfWeek: dayOfWeek as any,
+      dayOfWeek,
+      physiotherapistId,
       isActive: true,
     },
     include: {
@@ -446,41 +551,88 @@ export async function checkAvailability(
     },
   });
 
-  const exceptions = await prisma.availabilityException.findMany({
+  const exceptions = await db.availabilityException.findMany({
     where: {
-      date: {
-        gte: new Date(requestDate.setHours(0, 0, 0, 0)),
-        lt: new Date(requestDate.setHours(23, 59, 59, 999)),
-      },
+      physiotherapistId,
+      date: { gte: requestDate, lt: new Date(+requestDate + 86_400_000) },
       isActive: true,
     },
   });
 
   const slotOutputs: AvailabilitySlotOutput[] = slots.map((s) => ({
     ...s,
-    dayOfWeek: s.dayOfWeek as any,
+    dayOfWeek: s.dayOfWeek,
   }));
 
-  const exceptionOutputs: AvailabilityExceptionOutput[] = exceptions.map((e) => ({
-    ...e,
-    type: e.type as any,
-  }));
+  const exceptionOutputs: AvailabilityExceptionOutput[] = exceptions.map(
+    (e) => ({
+      ...e,
+      type: e.type,
+    }),
+  );
 
-  const matchingSlots = slotOutputs.filter((slot) => {
-    const slotStart = parseTimeToMinutes(slot.startTime);
-    const slotEnd = parseTimeToMinutes(slot.endTime);
-    return isTimeOverlap(startMinutes, endMinutes, slotStart, slotEnd);
-  });
+  return { slots: slotOutputs, exceptions: exceptionOutputs };
+}
 
-  const blockedByException = exceptionOutputs.some((exc) => {
-    const excStart = exc.startTime ? parseTimeToMinutes(exc.startTime) : 0;
-    const excEnd = exc.endTime ? parseTimeToMinutes(exc.endTime) : 24 * 60;
-    return isTimeOverlap(startMinutes, endMinutes, excStart, excEnd);
-  });
+function blocksTime(
+  start: number,
+  end: number,
+  exc: Pick<AvailabilityExceptionOutput, "startTime" | "endTime">,
+) {
+  return isTimeOverlap(
+    start,
+    end,
+    exc.startTime ? parseTimeToMinutes(exc.startTime) : 0,
+    exc.endTime ? parseTimeToMinutes(exc.endTime) : 24 * 60,
+  );
+}
 
+export function fitsWorkingHours(
+  start: number,
+  end: number,
+  slots: Pick<AvailabilitySlotOutput, "startTime" | "endTime">[],
+  exceptions: Pick<AvailabilityExceptionOutput, "startTime" | "endTime">[],
+) {
+  return (
+    slots.some(
+      (slot) =>
+        parseTimeToMinutes(slot.startTime) <= start &&
+        parseTimeToMinutes(slot.endTime) >= end,
+    ) && !exceptions.some((exc) => blocksTime(start, end, exc))
+  );
+}
+
+export async function checkAvailability(
+  query: CheckAvailabilityQuery,
+  physiotherapistId?: string,
+  db?: Parameters<typeof workingDay>[2],
+): Promise<CheckAvailabilityResult> {
+  const startMinutes = parseTimeToMinutes(query.startTime);
+  const endMinutes = startMinutes + query.durationMinutes;
+  if (endMinutes > 24 * 60) {
+    throw ApiError.badRequest(
+      "INVALID_DURATION",
+      "Duration extends past midnight",
+    );
+  }
+  const { slots, exceptions } = await workingDay(
+    query.date,
+    physiotherapistId,
+    db,
+  );
+  const blocked = new Set(
+    exceptions
+      .filter((exc) => blocksTime(startMinutes, endMinutes, exc))
+      .map((exc) => exc.physiotherapistId),
+  );
+  const availableSlots = slots.filter(
+    (slot) =>
+      !blocked.has(slot.physiotherapistId) &&
+      fitsWorkingHours(startMinutes, endMinutes, [slot], []),
+  );
   return {
-    available: matchingSlots.length > 0 && !blockedByException,
-    slots: matchingSlots,
-    exceptions: exceptionOutputs,
+    available: availableSlots.length > 0,
+    slots: availableSlots,
+    exceptions,
   };
 }

@@ -1,0 +1,42 @@
+.ws-holiday-bar,
+.ws-holiday-row {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  color: #265347;
+  font-size: 0.94rem;
+}
+.ws-holiday-bar {
+  justify-content: flex-start;
+}
+.ws-holiday-form,
+.ws-holiday-form label {
+  display: grid;
+  gap: 0.75rem;
+}
+.ws-holiday-form p {
+  margin: 0;
+  line-height: 1.55;
+}
+.ws-holiday-form input {
+  border: 1px solid #b8ccc3;
+  border-radius: 0.7rem;
+  background: white;
+  color: #133f35;
+  padding: 0.7rem;
+  width: 100%;
+  min-width: 0;
+}
+.ws-holiday-form h3 {
+  margin: 0.6rem 0;
+  font-size: 1rem;
+}
+.ws-holiday-row {
+  padding: 0.7rem 0;
+  border-top: 1px solid #dce6e0;
+}
+.ws-holiday-form button:disabled {
+  opacity: 0.55;
+}

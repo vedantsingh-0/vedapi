@@ -33,14 +33,10 @@ const ALL_DAYS: DayOfWeek[] = [
   "SATURDAY",
 ];
 
-// Local-time scheduler helper: the booking service computes scheduledStart with
-// Date.setHours (LOCAL), so fixtures must use local time too, otherwise tests
-// drift by the UTC offset and conflict/availability checks misalign.
+// Fixtures follow the same IST calendar as clinic and home appointments.
 function futureDay(offset: number, hour = 10): Date {
-  const d = new Date();
-  d.setDate(d.getDate() + offset);
-  d.setHours(hour, 0, 0, 0);
-  return d;
+  const day = new Date(Date.now()+offset*86400000+330*60000).toISOString().slice(0,10);
+  return new Date(day+"T"+String(hour).padStart(2,"0")+":00:00+05:30");
 }
 
 const ids = {
@@ -73,12 +69,12 @@ interface Tokens {
 }
 let tokens: Tokens;
 
-function tok(sub: string, role: string, clinicId: string | null, mail: string): string {
+function tok(sub: string, role: string, clinicId: string | null, mail: string | null): string {
   return generateAccessToken({ sub, email: mail, role, clinicId });
 }
 
 beforeAll(async () => {
-  const cA = await prisma.clinic.create({ data: { name: "Clinic A", slug: slug("a") } });
+  const cA = await prisma.clinic.create({ data: { name: "Clinic A", slug: slug("a"),address:"Sample clinic" } });
   const cB = await prisma.clinic.create({ data: { name: "Clinic B", slug: slug("b") } });
   clinicA = cA.id;
   clinicB = cB.id;
@@ -383,4 +379,25 @@ describe("GET /api/bookings list endpoints - query parsing (regression)", () => 
     expect(res.body.limit).toBe(20);
     expect(Array.isArray(res.body.bookings)).toBe(true);
   });
+});
+
+describe("Clinic discovery and booking",()=>{
+ it("lists the eligible clinic without exposing private account information, then books in IST",async()=>{
+  await prisma.physiotherapistService.create({data:{physiotherapistId:physioId,serviceId}});
+  const date=futureDay(45,10).toISOString();
+  const get=()=>request(app).get("/api/clinic-providers").set("Authorization","Bearer "+tokens.patient).query({serviceId,scheduledStart:date,durationMinutes:30});
+  const result=await get().expect(200);
+  expect(result.body.providers).toEqual([expect.objectContaining({id:physioId,clinic:expect.objectContaining({id:clinicA,address:"Sample clinic"})})]);
+  expect(result.body.providers[0]).not.toHaveProperty("user");
+  const body={physiotherapistId:physioId,serviceId,date,startTime:"10:00",durationMinutes:30,visitType:"CLINIC_VISIT"};
+  const book=(input:object)=>request(app).post("/api/bookings").set("Authorization","Bearer "+tokens.patient).send(input);
+  await book({...body,patientAddressId:patientId}).expect(400);
+  const booked=await book(body).expect(201);
+  const id=booked.body.booking.id;
+  ids.bookings.push(id);
+  expect(booked.body.booking).toMatchObject({scheduledStart:date,clinicId:clinicA,patientAddressId:null,status:"REQUESTED"});
+  expect((await get()).body.providers).toHaveLength(0);
+  await book(body).expect(409);
+  await request(app).get("/api/tracking/"+id).set("Authorization","Bearer "+tokens.patient).expect(404);
+ });
 });

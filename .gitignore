@@ -7,6 +7,8 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
+/apps/web/vite.config.js
+/apps/web/vite.config.d.ts
 
 # Environment files
 .env
@@ -39,3 +41,5 @@ coverage/
 .cache/
 .temp/
 tmp/
+# Isolated Vedapi development cluster and local-only credentials
+.vedapi-local/

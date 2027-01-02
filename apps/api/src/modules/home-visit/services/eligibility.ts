@@ -1,36 +1,21 @@
+import {
+  openingsFor,
+  publicProfile,
+  profileFields,
+} from "../../availability/services/discovery.js";
+import { occupiedStatuses } from "../../booking/services/occupied.js";
+import { requireHomeVisitZone } from "./coverage.js";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../db.js";
 import { ApiError } from "../../../common/errors/api-error.js";
-import type { DayOfWeek } from "@prisma/client";
+import { indiaDay, indiaTime } from "../../availability/services/india-time.js";
+import { checkAvailability } from "../../availability/services/availability.js";
 import type { FindEligibleProvidersQuery } from "../schemas/home-visit.js";
 
 export interface EligibleProviderOutput {
   id: string;
   displayName: string;
-  user: {
-    id: string;
-    name: string;
-    email: string;
-    phone: string | null;
-  };
-  serviceAreas: {
-    id: string;
-    name: string;
-    city: string;
-    state: string;
-    postalCode: string | null;
-    latitude: number | null;
-    longitude: number | null;
-    radiusKm: number;
-  }[];
-  services: {
-    id: string;
-    serviceId: string;
-    service: {
-      id: string;
-      name: string;
-      visitType: "HOME_VISIT" | "CLINIC_VISIT";
-    };
-  }[];
+  availableTimes?: string[];
   distanceKm?: number;
   estimatedTravelMinutes?: number;
 }
@@ -52,7 +37,7 @@ export function calculateDistance(
   lat1: number,
   lon1: number,
   lat2: number,
-  lon2: number
+  lon2: number,
 ): number {
   const R = 6371; // Earth's radius in kilometers
   const dLat = toRadians(lat2 - lat1);
@@ -87,57 +72,94 @@ export function estimateTravelTime(distanceKm: number): number {
  */
 export async function checkServiceAreaMatch(
   patientAddressId: string,
-  physiotherapistId: string
+  physiotherapistId: string,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<{ match: boolean; serviceAreaId?: string; distanceKm?: number }> {
-  const patientAddress = await prisma.patientAddress.findUnique({
+  const address = await db.patientAddress.findUnique({
     where: { id: patientAddressId },
-    select: {
-      id: true,
-      city: true,
-      state: true,
-      postalCode: true,
-      latitude: true,
-      longitude: true,
-    },
+    select: addressFields,
   });
-
-  if (!patientAddress) {
-    throw ApiError.notFound("PATIENT_ADDRESS_NOT_FOUND", "Patient address not found");
-  }
-
-  const serviceAreas = await prisma.serviceArea.findMany({
-    where: {
-      physiotherapistId,
-      isActive: true,
-    },
-    select: {
-      id: true,
-      name: true,
-      city: true,
-      state: true,
-      postalCode: true,
-      latitude: true,
-      longitude: true,
-      radiusKm: true,
-    },
+  if (!address)
+    throw ApiError.notFound(
+      "PATIENT_ADDRESS_NOT_FOUND",
+      "Patient address not found",
+    );
+  const areas = await db.serviceArea.findMany({
+    where: { physiotherapistId, isActive: true },
+    select: areaFields,
   });
+  return matchArea(address, areas);
+}
 
-  if (serviceAreas.length === 0) {
+const addressFields = {
+  id: true,
+  patientId: true,
+  city: true,
+  state: true,
+  locality: true,
+  postalCode: true,
+  latitude: true,
+  longitude: true,
+} as const;
+const areaFields = {
+  id: true,
+  physiotherapistId: true,
+  name: true,
+  city: true,
+  state: true,
+  postalCode: true,
+  latitude: true,
+  longitude: true,
+  radiusKm: true,
+} as const;
+type Address = {
+  city: string;
+  state: string;
+  locality: string | null;
+  postalCode: string;
+  latitude: number | null;
+  longitude: number | null;
+};
+type Area = {
+  id: string;
+  name: string;
+  city: string;
+  state: string;
+  postalCode: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  radiusKm: number;
+};
+export function matchArea(
+  patientAddress: Address,
+  serviceAreas: Area[],
+): { match: boolean; serviceAreaId?: string; distanceKm?: number } {
+  const zone = requireHomeVisitZone(patientAddress);
+  // The pilot zone validator accepts UP, U.P. and Uttar Pradesh. Use the
+  // same region aliases when comparing saved areas so an approved address
+  // does not disappear from a search just because its state was abbreviated.
+  const region = (state: string) =>
+    state
+      .toLowerCase()
+      .replace(/[\s.-]+/g, "")
+      .replace(/^up$/, "uttarpradesh");
+  const allowed = serviceAreas.filter(
+    (area) =>
+      !area.name.startsWith("Varanasi: ") || area.name === "Varanasi: " + zone,
+  );
+  if (allowed.length === 0) {
     return { match: false };
   }
 
   // First, try coordinate-based matching if both have coordinates
-  if (
-    patientAddress.latitude !== null &&
-    patientAddress.longitude !== null
-  ) {
-    for (const area of serviceAreas) {
+  if (patientAddress.latitude !== null && patientAddress.longitude !== null) {
+    for (const area of allowed) {
       if (area.latitude !== null && area.longitude !== null) {
         const distance = calculateDistance(
           patientAddress.latitude,
           patientAddress.longitude,
           area.latitude,
-          area.longitude
+          area.longitude,
         );
         if (distance <= area.radiusKm) {
           return { match: true, serviceAreaId: area.id, distanceKm: distance };
@@ -147,12 +169,23 @@ export async function checkServiceAreaMatch(
   }
 
   // Fallback to city/state/postalCode matching
-  for (const area of serviceAreas) {
+  for (const area of allowed) {
     // Match by city and state (case-insensitive)
     if (
-      area.city.toLowerCase() === patientAddress.city.toLowerCase() &&
-      area.state.toLowerCase() === patientAddress.state.toLowerCase()
+      area.city.trim().toLowerCase() ===
+        patientAddress.city.trim().toLowerCase() &&
+      region(area.state) === region(patientAddress.state)
     ) {
+      // Do not turn a radius or postal-code restriction into city-wide coverage.
+      if (
+        patientAddress.latitude !== null &&
+        patientAddress.longitude !== null &&
+        area.latitude !== null &&
+        area.longitude !== null
+      )
+        continue;
+      if (area.postalCode && area.postalCode !== patientAddress.postalCode)
+        continue;
       // If postal codes match, it's a strong match
       if (
         area.postalCode &&
@@ -177,7 +210,7 @@ export async function checkPhysiotherapistEligibility(
   serviceId: string,
   patientAddressId: string,
   scheduledStart: Date,
-  durationMinutes: number
+  durationMinutes: number,
 ): Promise<ProviderEligibilityCheck> {
   const reasons: string[] = [];
 
@@ -194,7 +227,11 @@ export async function checkPhysiotherapistEligibility(
   });
 
   if (!physiotherapist) {
-    return { physiotherapistId, eligible: false, reasons: ["Physiotherapist not found"] };
+    return {
+      physiotherapistId,
+      eligible: false,
+      reasons: ["Physiotherapist not found"],
+    };
   }
 
   if (!physiotherapist.isActive) {
@@ -210,76 +247,51 @@ export async function checkPhysiotherapistEligibility(
   }
 
   // 2. Check if physiotherapist offers the requested service
-  const physiotherapistService = await prisma.physiotherapistService.findUnique({
-    where: {
-      physiotherapistId_serviceId: {
-        physiotherapistId,
-        serviceId,
+  const physiotherapistService = await prisma.physiotherapistService.findUnique(
+    {
+      where: {
+        physiotherapistId_serviceId: {
+          physiotherapistId,
+          serviceId,
+        },
       },
+      select: { isActive: true },
     },
-    select: { isActive: true },
-  });
+  );
 
   if (!physiotherapistService || !physiotherapistService.isActive) {
     reasons.push("Physiotherapist does not offer the requested service");
   }
 
   // 3. Check service area match
-  const serviceAreaMatch = await checkServiceAreaMatch(patientAddressId, physiotherapistId);
+  const serviceAreaMatch = await checkServiceAreaMatch(
+    patientAddressId,
+    physiotherapistId,
+  );
   if (!serviceAreaMatch.match) {
     reasons.push("Patient address is outside physiotherapist's service area");
   }
 
-  // 4. Check availability for the requested date/time
-  const scheduledEnd = new Date(scheduledStart.getTime() + durationMinutes * 60000);
-  const dayOfWeek = getDayOfWeek(scheduledStart);
-  const startTime = scheduledStart.toTimeString().slice(0, 5); // HH:mm
-  const endTime = scheduledEnd.toTimeString().slice(0, 5); // HH:mm
-
-  const availabilitySlot = await prisma.availabilitySlot.findFirst({
-    where: {
-      physiotherapistId,
-      dayOfWeek,
-      isActive: true,
-      startTime: { lte: startTime },
-      endTime: { gte: endTime },
+  // Never mutate scheduledStart: discovery checks multiple providers in parallel.
+  const scheduledEnd = new Date(
+    scheduledStart.getTime() + durationMinutes * 60000,
+  );
+  const { available } = await checkAvailability(
+    {
+      date: indiaDay(scheduledStart),
+      startTime: indiaTime(scheduledStart),
+      durationMinutes,
     },
-  });
-
-  if (!availabilitySlot) {
+    physiotherapistId,
+  );
+  if (!available)
     reasons.push("Physiotherapist is not available at the requested time");
-  }
-
-  // 5. Check for availability exceptions
-  const exception = await prisma.availabilityException.findFirst({
-    where: {
-      physiotherapistId,
-      date: {
-        gte: new Date(scheduledStart.setHours(0, 0, 0, 0)),
-        lt: new Date(scheduledStart.setHours(23, 59, 59, 999)),
-      },
-      isActive: true,
-      OR: [
-        { startTime: null, endTime: null }, // Full day exception
-        {
-          AND: [
-            { startTime: { lte: endTime } },
-            { endTime: { gte: startTime } },
-          ],
-        },
-      ],
-    },
-  });
-
-  if (exception) {
-    reasons.push("Physiotherapist has an availability exception at the requested time");
-  }
 
   // 6. Check for conflicting bookings
   const conflictingBooking = await prisma.booking.findFirst({
     where: {
       physiotherapistId,
-      status: { in: ["REQUESTED", "ACCEPTED", "CONFIRMED"] },
+      status: { in: occupiedStatuses },
       OR: [
         {
           AND: [
@@ -292,9 +304,23 @@ export async function checkPhysiotherapistEligibility(
   });
 
   if (conflictingBooking) {
-    reasons.push("Physiotherapist has a conflicting booking at the requested time");
+    reasons.push(
+      "Physiotherapist has a conflicting booking at the requested time",
+    );
   }
 
+  const call = await prisma.introCall.findFirst({
+    where: {
+      physiotherapistId,
+      status: "CONFIRMED",
+      preferredAt: {
+        gt: new Date(+scheduledStart - 1800000),
+        lt: scheduledEnd,
+      },
+    },
+    select: { id: true },
+  });
+  if (call) reasons.push("Physiotherapist has an overlapping confirmed call");
   const eligible = reasons.length === 0;
 
   return {
@@ -313,15 +339,37 @@ export async function checkPhysiotherapistEligibility(
  */
 export async function findEligiblePhysiotherapists(
   query: FindEligibleProvidersQuery,
-  reqUser?: { sub: string; role: string; clinicId: string | null }
+  reqUser?: { sub: string; role: string; clinicId: string | null },
 ): Promise<{
   providers: EligibleProviderOutput[];
+  alternatives?: EligibleProviderOutput[];
   total: number;
   page: number;
   limit: number;
   totalPages: number;
 }> {
-  const { serviceId, patientAddressId, scheduledStart, durationMinutes, page, limit } = query;
+  const {
+    serviceId,
+    patientAddressId,
+    scheduledStart,
+    durationMinutes,
+    page,
+    limit,
+  } = query;
+  if (new Date(scheduledStart).getTime() <= Date.now()) {
+    throw ApiError.badRequest(
+      "INVALID_DATE",
+      "Choose a future appointment time",
+    );
+  }
+
+  const start = new Date(scheduledStart);
+  if (
+    start.getUTCSeconds() ||
+    start.getUTCMilliseconds() ||
+    indiaDay(start) !== indiaDay(new Date(+start + durationMinutes * 60000))
+  )
+    throw ApiError.badRequest("INVALID_DATE", "Choose a time within one day.");
 
   // Verify service exists and is a home visit service
   const service = await prisma.service.findUnique({
@@ -338,17 +386,23 @@ export async function findEligiblePhysiotherapists(
   }
 
   if (service.visitType !== "HOME_VISIT") {
-    throw ApiError.badRequest("SERVICE_NOT_SUPPORTED", "Service does not support home visits");
+    throw ApiError.badRequest(
+      "SERVICE_NOT_SUPPORTED",
+      "Service does not support home visits",
+    );
   }
 
   // Verify patient address exists
   const patientAddress = await prisma.patientAddress.findUnique({
     where: { id: patientAddressId },
-    select: { id: true, patientId: true },
+    select: addressFields,
   });
 
   if (!patientAddress) {
-    throw ApiError.notFound("PATIENT_ADDRESS_NOT_FOUND", "Patient address not found");
+    throw ApiError.notFound(
+      "PATIENT_ADDRESS_NOT_FOUND",
+      "Patient address not found",
+    );
   }
 
   // Prevent IDOR / cross-clinic access: ownership of the address must be
@@ -367,11 +421,20 @@ export async function findEligiblePhysiotherapists(
         select: { id: true },
       });
       if (!patient || patient.id !== patientAddress.patientId) {
-        throw ApiError.forbidden("ADDRESS_ACCESS_DENIED", "You can only use your own address");
+        throw ApiError.forbidden(
+          "ADDRESS_ACCESS_DENIED",
+          "You can only use your own address",
+        );
       }
-    } else if (reqUser.role === "CLINIC_ADMIN" || reqUser.role === "RECEPTIONIST") {
+    } else if (
+      reqUser.role === "CLINIC_ADMIN" ||
+      reqUser.role === "RECEPTIONIST"
+    ) {
       if (!reqUser.clinicId) {
-        throw ApiError.forbidden("FORBIDDEN", "User not associated with a clinic");
+        throw ApiError.forbidden(
+          "FORBIDDEN",
+          "User not associated with a clinic",
+        );
       }
       const addressPatient = await prisma.patient.findUnique({
         where: { id: patientAddress.patientId },
@@ -381,96 +444,67 @@ export async function findEligiblePhysiotherapists(
         throw ApiError.forbidden("FORBIDDEN", "Address not in your clinic");
       }
     } else {
-      throw ApiError.forbidden("FORBIDDEN", "Role not authorized to resolve patient addresses");
+      throw ApiError.forbidden(
+        "FORBIDDEN",
+        "Role not authorized to resolve patient addresses",
+      );
     }
   }
 
-  // Get all physiotherapists who offer this service and are active/verified
-  const physiotherapistServices = await prisma.physiotherapistService.findMany({
+  requireHomeVisitZone(patientAddress);
+
+  const candidates = await prisma.physiotherapist.findMany({
     where: {
-      serviceId,
       isActive: true,
-      physiotherapist: {
-        isActive: true,
-        verificationStatus: "VERIFIED",
-        user: { accountStatus: "ACTIVE" },
-      },
+      verificationStatus: "VERIFIED",
+      user: { accountStatus: "ACTIVE", role: "PHYSIOTHERAPIST" },
+      services: { some: { serviceId, isActive: true } },
     },
-    include: {
-      physiotherapist: {
-        include: {
-          user: { select: { id: true, name: true, email: true, phone: true } },
-        },
-      },
-    },
+    select: profileFields,
+    orderBy: [{ displayName: "asc" }, { id: "asc" }],
   });
-
-  const physiotherapistIds = physiotherapistServices.map((ps) => ps.physiotherapistId);
-
-  if (physiotherapistIds.length === 0) {
-    return {
-      providers: [],
-      total: 0,
-      page,
-      limit,
-      totalPages: 0,
-    };
-  }
-
-  // Check eligibility for each physiotherapist
-  const scheduledStartDate = new Date(scheduledStart);
-  const eligibilityChecks = await Promise.all(
-    physiotherapistIds.map((id) =>
-      checkPhysiotherapistEligibility(id, serviceId, patientAddressId, scheduledStartDate, durationMinutes)
-    )
-  );
-
-  const eligiblePhysiotherapistIds = eligibilityChecks
-    .filter((check) => check.eligible)
-    .map((check) => check.physiotherapistId);
-
-  // Get full details for eligible providers including service areas
-  const providers = await prisma.physiotherapist.findMany({
+  const requested = new Date(scheduledStart);
+  const enrichedProviders: EligibleProviderOutput[] = [];
+  const alternatives: EligibleProviderOutput[] = [];
+  const areas = await prisma.serviceArea.findMany({
     where: {
-      id: { in: eligiblePhysiotherapistIds },
+      physiotherapistId: { in: candidates.map((p) => p.id) },
+      isActive: true,
     },
-    include: {
-      user: { select: { id: true, name: true, email: true, phone: true } },
-      serviceAreas: {
-        where: { isActive: true },
-        select: {
-          id: true,
-          name: true,
-          city: true,
-          state: true,
-          postalCode: true,
-          latitude: true,
-          longitude: true,
-          radiusKm: true,
-        },
-      },
-      services: {
-        where: { serviceId, isActive: true },
-        include: {
-          service: { select: { id: true, name: true, visitType: true } },
-        },
-      },
-    },
+    select: areaFields,
   });
-
-  // Enrich with distance/travel info
-  const enrichedProviders: EligibleProviderOutput[] = providers.map((provider) => {
-    const check = eligibilityChecks.find((c) => c.physiotherapistId === provider.id);
-    return {
-      id: provider.id,
-      displayName: provider.displayName,
-      user: provider.user,
-      serviceAreas: provider.serviceAreas,
-      services: provider.services,
-      distanceKm: check?.distanceKm,
-      estimatedTravelMinutes: check?.estimatedTravelMinutes,
+  const byProvider = new Map<string, Area[]>();
+  for (const area of areas) {
+    const list = byProvider.get(area.physiotherapistId);
+    if (list) list.push(area);
+    else byProvider.set(area.physiotherapistId, [area]);
+  }
+  const covered = candidates
+    .map((p) => ({
+      p,
+      area: matchArea(patientAddress, byProvider.get(p.id) ?? []),
+    }))
+    .filter((row) => row.area.match);
+  const days = await openingsFor(
+    covered.map((row) => row.p.id),
+    requested,
+    durationMinutes,
+  );
+  for (const { p, area } of covered) {
+    const day = days.get(p.id)!;
+    const provider = {
+      ...publicProfile(p),
+      ...(query.includeTimes === "true" && {
+        availableTimes: day.availableTimes,
+      }),
+      distanceKm: area.distanceKm,
+      estimatedTravelMinutes: area.distanceKm
+        ? estimateTravelTime(area.distanceKm)
+        : undefined,
     };
-  });
+    if (day.available) enrichedProviders.push(provider);
+    else if (provider.availableTimes?.length) alternatives.push(provider);
+  }
 
   // Sort by distance (closest first) then by display name
   enrichedProviders.sort((a, b) => {
@@ -489,22 +523,12 @@ export async function findEligiblePhysiotherapists(
 
   return {
     providers: paginatedProviders,
+    ...(query.includeTimes === "true" && {
+      alternatives: alternatives.slice(0, limit),
+    }),
     total,
     page,
     limit,
     totalPages: Math.ceil(total / limit),
   };
-}
-
-function getDayOfWeek(date: Date): DayOfWeek {
-  const days: DayOfWeek[] = [
-    "SUNDAY",
-    "MONDAY",
-    "TUESDAY",
-    "WEDNESDAY",
-    "THURSDAY",
-    "FRIDAY",
-    "SATURDAY",
-  ];
-  return days[date.getDay()];
 }

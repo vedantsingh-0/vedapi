@@ -1,3 +1,4 @@
+import type { Clinic } from "@/visits/api";
 /**
  * Types mirroring the REAL backend response contracts (verified in code):
  *
@@ -26,6 +27,11 @@ export interface ScheduleService {
 }
 
 export interface ScheduleAddress {
+  homeVisitSupported?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  locality?: string | null;
+  isDefault?: boolean;
   id: string;
   label: string;
   addressLine1: string;
@@ -37,6 +43,7 @@ export interface ScheduleAddress {
 
 /** One item from GET /api/bookings/assigned (BookingOutput subset used by the UI). */
 export interface AssignedBooking {
+  clinic?: Clinic | null;
   id: string;
   visitType: "HOME_VISIT" | "CLINIC_VISIT";
   scheduledStart: string;

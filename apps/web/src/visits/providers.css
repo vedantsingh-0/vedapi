@@ -1,0 +1,114 @@
+.vp-results,
+.vp-card,
+.vp-times {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.vp-results h3 {
+  font-size: 1.06rem;
+  line-height: 1.42;
+  font-weight: 700;
+  color: #173f37;
+}
+.vp-card {
+  background: white;
+  padding: clamp(0.85rem, 2.6vw, 1.3rem);
+  border: 1px solid #cbded7;
+  border-radius: 1rem;
+}
+.vp-profile {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vp-mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.8rem;
+  height: 2.8rem;
+  border-radius: 50%;
+  color: #0b674f;
+  background: #e3f5ed;
+}
+.vp-profile strong {
+  color: #122f2b;
+  font-size: 1.07rem;
+  font-weight: 700;
+}
+.vp-profile p,
+.vp-detail p {
+  color: #47635e;
+  font-size: 0.94rem;
+  margin-top: 0.24rem;
+}
+.vp-profile p svg {
+  vertical-align: middle;
+  width: 1rem;
+  height: 1rem;
+  margin-right: 0.3rem;
+  display: inline-block;
+}
+.vp-detail summary,
+.vp-card .vp-select,
+.vp-slots button {
+  color: #075d48;
+  font-weight: 650;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  justify-content: center;
+  min-height: 2.55rem;
+}
+.vp-detail summary {
+  list-style: none;
+  font-size: 0.94rem;
+}
+.vp-detail summary::-webkit-details-marker {
+  display: none;
+}
+.vp-detail svg,
+.vp-card .vp-select svg {
+  width: 1rem;
+  height: 1rem;
+}
+.vp-detail[open] summary svg {
+  transform: rotate(180deg);
+}
+.vp-detail p {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.vp-times {
+  margin-top: 0.65rem;
+}
+.vp-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.vp-slots button,
+.vp-card .vp-select {
+  padding: 0.45rem 0.82rem;
+  border: 1px solid #9dbeb2;
+  border-radius: 0.65rem;
+  background: #f7fcf9;
+  font-size: 0.94rem;
+}
+.vp-slots button:hover,
+.vp-card .vp-select:hover {
+  background: #d9f3e9;
+  color: #064a37;
+}
+.vp-card .vp-select {
+  width: 100%;
+  background: #e2f5ed;
+  min-height: 2.85rem;
+}
+.vp-card :focus-visible {
+  outline: 3px solid #147b69;
+  outline-offset: 3px;
+}

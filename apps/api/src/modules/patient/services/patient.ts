@@ -1,3 +1,4 @@
+import { homeVisitZone } from "../../home-visit/services/coverage.js";
 import { prisma } from "../../../db.js";
 import type { BookingStatus } from "@prisma/client";
 import { ApiError } from "../../../common/errors/api-error.js";
@@ -8,7 +9,7 @@ import {
   auditUnavailableError,
 } from "../../audit/services/audit.js";
 import type { PatientAuditEvent } from "../../audit/schemas/audit.js";
-import {
+import type {
   CreatePatientInput,
   UpdatePatientInput,
   ListPatientsQuery,
@@ -17,7 +18,7 @@ import {
 } from "../schemas/patient.js";
 
 /**
- * Booking statuses that establish a legitimate independent-physiotherapist ↔
+ * Booking statuses that establish a legitimate physiotherapist ↔
  * patient relationship for record access. Single source of truth used by BOTH
  * ensurePatientAccess() (single-record) and listPatients() (list scoping) so the
  * two paths cannot drift apart.
@@ -66,6 +67,7 @@ export interface PatientAddress {
   addressLine1: string;
   addressLine2: string | null;
   locality: string | null;
+  homeVisitSupported: boolean;
   city: string;
   state: string;
   postalCode: string;
@@ -74,6 +76,10 @@ export interface PatientAddress {
   isDefault: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+function withCoverage(address: Omit<PatientAddress, "homeVisitSupported">): PatientAddress {
+  return { ...address, homeVisitSupported: homeVisitZone(address) !== null };
 }
 
 async function getPatientWithAddresses(patientId: string): Promise<PatientWithAddresses | null> {
@@ -90,7 +96,15 @@ async function getPatientWithAddresses(patientId: string): Promise<PatientWithAd
 
   return {
     ...patient,
-    addresses: patient.addresses,
+    addresses: patient.addresses.map(withCoverage),
+  };
+}
+
+function clinicianLink(userId: string, clinicId: string | null) {
+  return {
+    physiotherapist: { userId },
+    status: { in: LINKED_BOOKING_STATUSES },
+    ...(clinicId ? { clinicId } : {}),
   };
 }
 
@@ -115,31 +129,11 @@ async function ensurePatientAccess(
   }
 
   if (role === "PHYSIOTHERAPIST") {
-    // Clinic-affiliated physiotherapist: strict clinic scoping.
-    if (clinicId) {
-      if (patient.clinicId !== clinicId) {
-        throw ApiError.forbidden("FORBIDDEN", "Patient not in your clinic");
-      }
-      return;
+    if (clinicId && patient.clinicId !== clinicId) {
+      throw ApiError.forbidden("FORBIDDEN", "Patient not in your clinic");
     }
-
-    // Independent physiotherapist (clinicId === null): access is permitted ONLY
-    // when an existing booking links this physiotherapist to the patient.
-    // A null clinicId must NEVER grant broad patient access.
-    const physiotherapist = await prisma.physiotherapist.findUnique({
-      where: { userId },
-      select: { id: true },
-    });
-    if (!physiotherapist) {
-      throw ApiError.forbidden("FORBIDDEN", "Physiotherapist profile not found");
-    }
-
     const linkedBooking = await prisma.booking.findFirst({
-      where: {
-        physiotherapistId: physiotherapist.id,
-        patientId: patient.id,
-        status: { in: LINKED_BOOKING_STATUSES },
-      },
+      where: { patientId: patient.id, ...clinicianLink(userId, clinicId) },
       select: { id: true },
     });
     if (!linkedBooking) {
@@ -238,7 +232,7 @@ export async function createPatient(
 
   return {
     ...patient,
-    addresses: patient.addresses,
+    addresses: patient.addresses.map(withCoverage),
   };
 }
 
@@ -370,7 +364,7 @@ export async function updatePatient(
 
   return {
     ...updated,
-    addresses: updated.addresses,
+    addresses: updated.addresses.map(withCoverage),
   };
 }
 
@@ -378,7 +372,7 @@ export async function archivePatient(
   patientId: string,
   reqUser: { sub: string; role: string; clinicId: string | null },
 ): Promise<PatientWithAddresses> {
-  const patient = await getPatientById(patientId, reqUser);
+  await getPatientById(patientId, reqUser);
 
   const updated = await prisma.patient.update({
     where: { id: patientId },
@@ -392,7 +386,7 @@ export async function archivePatient(
 
   return {
     ...updated,
-    addresses: updated.addresses,
+    addresses: updated.addresses.map(withCoverage),
   };
 }
 export interface ListPatientsResult {
@@ -421,33 +415,13 @@ export async function listPatients(
   if (reqUser.role === "PATIENT") {
     where.userId = reqUser.sub;
   } else if (reqUser.role === "CLINIC_ADMIN" || reqUser.role === "RECEPTIONIST") {
+    if (!reqUser.clinicId) {
+      throw ApiError.forbidden("FORBIDDEN", "Clinic membership required");
+    }
     where.clinicId = reqUser.clinicId;
   } else if (reqUser.role === "PHYSIOTHERAPIST") {
-    if (reqUser.clinicId) {
-      // Clinic-affiliated physiotherapist: clinic-scoped only.
-      where.clinicId = reqUser.clinicId;
-    } else {
-      // Independent physiotherapist (clinicId === null): only patients linked
-      // to this physiotherapist through an existing booking. Never leave the
-      // query unfiltered because the caller has no clinic.
-      const physiotherapist = await prisma.physiotherapist.findUnique({
-        where: { userId: reqUser.sub },
-        select: { id: true },
-      });
-      const linkedPatientIds = physiotherapist
-        ? (
-            await prisma.booking.findMany({
-              where: {
-                physiotherapistId: physiotherapist.id,
-                status: { in: LINKED_BOOKING_STATUSES },
-              },
-              select: { patientId: true },
-              distinct: ["patientId"],
-            })
-          ).map((b) => b.patientId)
-        : [];
-      where.id = { in: linkedPatientIds };
-    }
+    if (reqUser.clinicId) where.clinicId = reqUser.clinicId;
+    where.bookings = { some: clinicianLink(reqUser.sub, reqUser.clinicId) };
   } else {
     // PLATFORM_ADMIN (and any other role): an unrestricted patient list requires
     // audit logging, which is not yet implemented. Deny until then so a role
@@ -509,7 +483,7 @@ export async function listPatients(
   ]);
 
   return {
-    patients: patients.map((p) => ({ ...p, addresses: p.addresses })),
+    patients: patients.map((p) => ({ ...p, addresses: p.addresses.map(withCoverage) })),
     total,
     page,
     limit,
@@ -538,7 +512,16 @@ export async function addPatientAddress(
     },
   });
 
-  return address;
+  return withCoverage(address);
+}
+
+// Bookings reference the live address row. A change must not silently reroute a visit.
+async function ensureAddressNotInUse(patientId: string, patientAddressId: string) {
+  const active = await prisma.booking.findFirst({
+    where: { patientId, patientAddressId, status: { in: ["REQUESTED","ACCEPTED","CONFIRMED","RESCHEDULED"] } },
+    select: { id: true },
+  });
+  if (active) throw ApiError.conflict("ADDRESS_IN_USE", "This address is used by an active visit. Add a new address instead.");
 }
 
 export async function updatePatientAddress(
@@ -557,6 +540,10 @@ export async function updatePatientAddress(
     throw ApiError.notFound("ADDRESS_NOT_FOUND", "Address not found");
   }
 
+  if (Object.keys(input).some(k => k !== "isDefault")) {
+    await ensureAddressNotInUse(patientId, addressId);
+  }
+
   if (input.isDefault) {
     await prisma.patientAddress.updateMany({
       where: { patientId, isDefault: true, id: { not: addressId } },
@@ -569,7 +556,7 @@ export async function updatePatientAddress(
     data: input,
   });
 
-  return updated;
+  return withCoverage(updated);
 }
 
 export async function deletePatientAddress(
@@ -587,6 +574,7 @@ export async function deletePatientAddress(
     throw ApiError.notFound("ADDRESS_NOT_FOUND", "Address not found");
   }
 
+  await ensureAddressNotInUse(patientId, addressId);
   await prisma.patientAddress.delete({
     where: { id: addressId },
   });
@@ -617,5 +605,5 @@ export async function setDefaultPatientAddress(
     data: { isDefault: true },
   });
 
-  return updated;
+  return withCoverage(updated);
 }

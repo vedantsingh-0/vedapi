@@ -42,8 +42,8 @@ const ALL_DAYS = [
 ] as const;
 
 // A stable point well inside every service area + availability window.
-const ADDR_LAT = 12.9716;
-const ADDR_LNG = 77.5946;
+const ADDR_LAT = 25.2811;
+const ADDR_LNG = 82.9972;
 
 function futureDay(offsetDays: number, hour = 10): Date {
   const d = new Date();
@@ -86,6 +86,7 @@ interface Tokens {
   patient1: string;
   patient2: string;
   clinicPhysio: string;
+  assignTarget: string;
   clinicAdminA: string;
   clinicAdminB: string;
   receptionistA: string;
@@ -93,7 +94,7 @@ interface Tokens {
 }
 let tokens: Tokens;
 
-function tok(sub: string, role: string, clinicId: string | null, mail: string): string {
+function tok(sub: string, role: string, clinicId: string | null, mail: string | null): string {
   return generateAccessToken({ sub, email: mail, role, clinicId });
 }
 
@@ -147,9 +148,9 @@ beforeAll(async () => {
     data: {
       physiotherapistId: assignTarget.id,
       name: `Area ${RUN}`,
-      city: "Bengaluru",
-      state: "KA",
-      postalCode: "560001",
+      city: "Varanasi",
+      state: "UP",
+      postalCode: "221005",
       latitude: ADDR_LAT,
       longitude: ADDR_LNG,
       radiusKm: 50,
@@ -179,10 +180,10 @@ beforeAll(async () => {
   patient2Id = p2.id;
 
   const a1 = await prisma.patientAddress.create({
-    data: { patientId: p1.id, label: "Home", addressLine1: "1 St", city: "Bengaluru", state: "KA", postalCode: "560001", latitude: ADDR_LAT, longitude: ADDR_LNG },
+    data: { patientId: p1.id, label: "Home", addressLine1: "1 St", locality: "Nagwa", city: "Varanasi", state: "UP", postalCode: "221005", latitude: ADDR_LAT, longitude: ADDR_LNG },
   });
   const a2 = await prisma.patientAddress.create({
-    data: { patientId: p2.id, label: "Home", addressLine1: "2 St", city: "Bengaluru", state: "KA", postalCode: "560001", latitude: ADDR_LAT, longitude: ADDR_LNG },
+    data: { patientId: p2.id, label: "Home", addressLine1: "2 St", locality: "Nagwa", city: "Varanasi", state: "UP", postalCode: "221005", latitude: ADDR_LAT, longitude: ADDR_LNG },
   });
   addr1Id = a1.id;
   addr2Id = a2.id;
@@ -235,6 +236,7 @@ beforeAll(async () => {
     patient1: tok(p1u.id, "PATIENT", null, p1u.email),
     patient2: tok(p2u.id, "PATIENT", null, p2u.email),
     clinicPhysio: tok(clinicPhysioU.id, "PHYSIOTHERAPIST", clinicA, clinicPhysioU.email),
+    assignTarget: tok(assignTargetU.id, "PHYSIOTHERAPIST", clinicA, assignTargetU.email),
     clinicAdminA: tok(clinicAdminAU.id, "CLINIC_ADMIN", clinicA, clinicAdminAU.email),
     clinicAdminB: tok(clinicAdminBU.id, "CLINIC_ADMIN", clinicB, clinicAdminBU.email),
     receptionistA: tok(receptionistAU.id, "RECEPTIONIST", clinicA, receptionistAU.email),
@@ -427,11 +429,15 @@ describe("PATCH /api/home-visits/:id/cancel — platform-admin denied", () => {
     expect(res.body.homeVisit.status).toBe("CANCELLED");
   });
 
-  it("assigned physiotherapist CAN cancel a home visit (200) [legit workflow]", async () => {
-    const res = await request(app)
+  it("only the newly assigned physiotherapist can cancel after reassignment", async () => {
+    const booking = await prisma.booking.findUniqueOrThrow({ where: { id: hvClinicBookingId } });
+    expect(booking.physiotherapistId).toBe(assignTargetId);
+    const cancel = (token: string) => request(app)
       .patch(`/api/home-visits/${hvClinicBookingId}/cancel`)
-      .set("Authorization", `Bearer ${tokens.clinicPhysio}`)
+      .set("Authorization", `Bearer ${token}`)
       .send({ reason: "provider unavailable" });
+    expect((await cancel(tokens.clinicPhysio)).status).toBe(403);
+    const res = await cancel(tokens.assignTarget);
     expect(res.status).toBe(200);
     expect(res.body.homeVisit.status).toBe("CANCELLED");
   });

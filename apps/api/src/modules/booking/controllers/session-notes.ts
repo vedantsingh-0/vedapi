@@ -1,10 +1,10 @@
-import { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
 import {
   createSessionNote,
   getSessionNotesByBookingId,
-} from "@/modules/booking/services/session-notes.js";
-import { ApiError } from "@/common/errors/api-error.js";
-import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "@/modules/auth/middleware/rbac.js";
+} from "../services/session-notes.js";
+import { ApiError } from "../../../common/errors/api-error.js";
+import { getCurrentUserId, getCurrentUserRole, getCurrentUserClinicId } from "../../auth/middleware/rbac.js";
 import { listSessionNotesQuerySchema } from "../schemas/booking.js";
 import type { CreateSessionNoteInput } from "../schemas/booking.js";
 

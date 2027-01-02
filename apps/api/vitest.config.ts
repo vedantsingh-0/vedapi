@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
@@ -29,8 +30,10 @@ export default defineConfig({
       // with a locally running dev server.
       PORT: "0",
       NODE_ENV: "test",
+      VEDAPI_DOCUMENT_KEY: randomBytes(32).toString("base64"),
       JWT_SECRET: process.env.JWT_SECRET ?? "stage0-test-access-secret",
-      JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET ?? "stage0-test-refresh-secret",
+      JWT_REFRESH_SECRET:
+        process.env.JWT_REFRESH_SECRET ?? "stage0-test-refresh-secret",
     },
     testTimeout: 30000,
     hookTimeout: 120000,
