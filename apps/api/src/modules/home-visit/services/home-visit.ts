@@ -613,139 +613,65 @@ export async function completeHomeVisit(
   };
 }
 
-/**
- * ARRIVED → NO_SHOW
- * Physiotherapist marks the patient as no-show after arriving at the location.
- * - Only the assigned physiotherapist can perform this action
- * - HomeVisit must be in ARRIVED status (following HomeVisit status transitions)
- * - Synchronizes booking status: CONFIRMED → NO_SHOW (following existing booking lifecycle)
- * - No dedicated noShowAt timestamp field exists in schema; status change is recorded in history
- */
+/** Record a confirmed missed visit without inventing an arrival or session. */
 export async function markHomeVisitNoShow(
   bookingId: string,
   reqUser: { sub: string; role: string; clinicId: string | null }
-): Promise<{
-  homeVisitId: string;
-  bookingId: string;
-  status: string;
-}> {
-  // 1. Only physiotherapists can mark no-show
+): Promise<{ homeVisitId: string; bookingId: string; status: string }> {
   const physiotherapistId = await getPhysiotherapistIdFromUser(reqUser);
-
-  // 2. Fetch the HomeVisit with booking details
   const homeVisit = await prisma.homeVisit.findUnique({
     where: { bookingId },
-    include: {
-      booking: {
-        select: {
-          id: true,
-          physiotherapistId: true,
-          status: true,
-        },
-      },
+    select: {
+      id: true,
+      status: true,
+      sessionStartAt: true,
+      booking: { select: { physiotherapistId: true, status: true, scheduledStart: true } },
     },
   });
-
   if (!homeVisit) {
     throw ApiError.notFound("HOME_VISIT_NOT_FOUND", "Home visit not found for this booking");
   }
-
-  // 3. Verify the home visit is assigned to this physiotherapist
-  if (homeVisit.booking.physiotherapistId !== physiotherapistId) {
-    throw ApiError.forbidden("FORBIDDEN", "Cannot mark no-show for a home visit assigned to another physiotherapist");
+  const { booking, status: from } = homeVisit;
+  if (booking.physiotherapistId !== physiotherapistId) {
+    throw ApiError.forbidden("FORBIDDEN", "Cannot mark no-show for another physiotherapist's visit");
+  }
+  if (booking.status !== "CONFIRMED" || homeVisit.sessionStartAt !== null) {
+    throw ApiError.badRequest("INVALID_STATUS", "Only confirmed visits that have not started can be marked missed.");
+  }
+  validateHomeVisitTransition(from, "NO_SHOW");
+  const now = new Date();
+  if (booking.scheduledStart >= now) {
+    throw ApiError.badRequest("VISIT_NOT_DUE", "Wait until after the scheduled start time.");
   }
 
-  // 4. Verify HomeVisit is in ARRIVED status (only allowed transition per status-transitions)
-  if (homeVisit.status !== "ARRIVED") {
-    throw ApiError.badRequest(
-      "INVALID_STATUS",
-      `Cannot mark no-show: home visit is in ${homeVisit.status} status. Only ARRIVED visits can be marked NO_SHOW.`
-    );
-  }
-
-  // 5. Verify booking status is CONFIRMED (required for booking NO_SHOW transition)
-  if (homeVisit.booking.status !== "CONFIRMED") {
-    throw ApiError.badRequest(
-      "INVALID_STATUS",
-      `Booking is in ${homeVisit.booking.status} status. Only CONFIRMED bookings can be marked NO_SHOW.`
-    );
-  }
-
-  // 6. Validate the HomeVisit status transition
-  validateHomeVisitTransition("ARRIVED", "NO_SHOW");
-
-  // 7. Perform the transition in a transaction
-  const result = await prisma.$transaction(async (tx) => {
-    // Double-check status hasn't changed (race condition protection)
-    const currentHomeVisit = await tx.homeVisit.findUnique({
-      where: { bookingId },
-      select: { status: true },
-    });
-
-    if (!currentHomeVisit || currentHomeVisit.status !== "ARRIVED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Home visit status has changed, cannot mark no-show");
-    }
-
-    const currentBooking = await tx.booking.findUnique({
-      where: { id: bookingId },
-      select: { status: true },
-    });
-
-    if (!currentBooking || currentBooking.status !== "CONFIRMED") {
-      throw ApiError.conflict("STATUS_CHANGED", "Booking status has changed, cannot mark no-show");
-    }
-
-    // Update HomeVisit status to NO_SHOW
-    // Note: No noShowAt field exists in schema; timestamp captured in status history
-    const updatedHomeVisit = await tx.homeVisit.update({
-      where: { bookingId },
-      data: {
-        status: "NO_SHOW",
-      },
-      select: {
-        id: true,
-        bookingId: true,
-        status: true,
-      },
-    });
-
-    // Create HomeVisit status history entry
-    await tx.homeVisitStatusHistory.create({
-      data: {
-        homeVisitId: updatedHomeVisit.id,
-        fromStatus: "ARRIVED",
-        toStatus: "NO_SHOW",
-        changedByUserId: reqUser.sub,
-        note: "Patient did not show up for home visit",
-      },
-    });
-
-    // Synchronize booking status: CONFIRMED → NO_SHOW
-    // This follows the existing booking lifecycle (see booking.ts markNoShow)
-    await tx.booking.update({
-      where: { id: bookingId },
+  const expected = { status: "CONFIRMED" as const, physiotherapistId, scheduledStart: booking.scheduledStart };
+  const changed = () => ApiError.conflict("STATUS_CHANGED", "Visit changed. Refresh before marking it missed.");
+  await prisma.$transaction(async (tx) => {
+    // A concurrent start, cancellation, reassignment or reschedule must not be overwritten.
+    const visit = await tx.homeVisit.updateMany({
+      where: { id: homeVisit.id, bookingId, status: from, sessionStartAt: null, booking: expected },
       data: { status: "NO_SHOW" },
     });
-
-    // Create booking status history entry
-    await tx.bookingStatusHistory.create({
-      data: {
-        bookingId,
-        fromStatus: "CONFIRMED",
-        toStatus: "NO_SHOW",
-        changedByUserId: reqUser.sub,
-        note: "Patient did not show up for home visit",
-      },
+    if (visit.count !== 1) throw changed();
+    const result = await tx.booking.updateMany({
+      where: { id: bookingId, ...expected },
+      data: { status: "NO_SHOW" },
     });
-
-    return updatedHomeVisit;
+    if (result.count !== 1) throw changed();
+    const history = {
+      toStatus: "NO_SHOW" as const,
+      changedByUserId: reqUser.sub,
+      note: "Physiotherapist confirmed that the patient was not available.",
+    };
+    await tx.homeVisitStatusHistory.create({
+      data: { ...history, homeVisitId: homeVisit.id, fromStatus: from },
+    });
+    await tx.bookingStatusHistory.create({
+      data: { ...history, bookingId, fromStatus: "CONFIRMED" },
+    });
   });
-
-  return {
-    homeVisitId: result.id,
-    bookingId: result.bookingId,
-    status: result.status,
-  };
+  clearPoint(bookingId);
+  return { homeVisitId: homeVisit.id, bookingId, status: "NO_SHOW" };
 }
 
 /**

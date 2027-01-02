@@ -255,7 +255,7 @@ export async function completeHomeVisitController(
 
 /**
  * PATCH /api/home-visits/:id/no-show
- * ARRIVED → NO_SHOW (assigned physiotherapist only).
+ * Confirmed, unstarted home visit → NO_SHOW (assigned physiotherapist only, after scheduled start).
  */
 export async function markNoShowController(
   req: Request,

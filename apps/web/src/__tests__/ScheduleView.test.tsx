@@ -162,12 +162,27 @@ describe("ScheduleView lifecycle actions", () => {
     }
   });
 
-  it("shows Start session and No-show for an ARRIVED home visit", () => {
-    const html = renderToStaticMarkup(
-      <ScheduleView {...baseProps({ homeVisits: [homeVisit("ARRIVED")] })} />,
+  it("shows Patient not available only for a confirmed overdue home visit", () => {
+    const visit = homeVisit("ACCEPTED");
+    visit.booking.status = "CONFIRMED";
+    const render = () => renderToStaticMarkup(
+      <ScheduleView {...baseProps({ homeVisits: [visit] })} />,
     );
-    expect(html).toContain("Start session");
-    expect(html).toContain("No-show");
+    const start = Date.parse(visit.booking.scheduledStart);
+    try {
+      vi.setSystemTime(start);
+      expect(render()).not.toContain("Patient not available");
+      vi.setSystemTime(start + 1);
+      for (const status of ["ACCEPTED", "ON_THE_WAY", "ARRIVED"]) {
+        visit.status = status;
+        expect(render()).toContain("Patient not available");
+        expect(render()).toContain("Start session");
+      }
+      visit.booking.status = "CANCELLED";
+      expect(render()).not.toContain("Patient not available");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows no action buttons for a COMPLETED visit", () => {

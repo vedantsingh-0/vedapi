@@ -23,6 +23,8 @@ import {
 import { clinicText } from "@/visits/api";
 import { message, type Gateway } from "./gateway";
 import { Avatar, Modal, VisitStatus } from "./ui";
+import { usePastStart } from "@/visits/useRunningLate";
+import { canReportMissedVisit } from "@/schedule/logic";
 
 function Notes({
   gateway,
@@ -153,6 +155,10 @@ export function VisitDetails({
   const a = visit.address;
   const name = displayName(visit.patient);
   const phone = visit.patient.phone;
+  const pastStart = usePastStart(
+    visit.start,
+    !!visit.homeVisitId && canReportMissedVisit(visit.status, visit.bookingStatus),
+  );
   function leave(where: "close" | "cancel") {
     if (busy) return;
     if (dirty) {
@@ -257,17 +263,19 @@ export function VisitDetails({
           {confirm ? (
             <>
               <p>
-                Confirm {confirm.label.toLowerCase()} for {name}?
+                {confirm.slug === "no-show"
+                  ? `Was ${name} unavailable for this visit? Confirming marks it as a no-show, releases the slot and stops location sharing.`
+                  : `Confirm ${confirm.label.toLowerCase()} for ${name}?`}
               </p>
               <button className="ws-button" onClick={() => void act(confirm)}>
-                Confirm
+                {confirm.slug === "no-show" ? "Confirm no-show" : "Confirm"}
               </button>
               <button className="ws-secondary" onClick={() => setConfirm(null)}>
                 Cancel
               </button>
             </>
           ) : (
-            actions(visit).map((action) => (
+            actions(visit, pastStart).map((action) => (
               <button
                 key={action.slug}
                 disabled={busy}

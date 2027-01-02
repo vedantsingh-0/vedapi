@@ -33,7 +33,7 @@ export interface HomeVisitAction {
  * role - a mismatch can only cause a visible error, never an unauthorized action.
  *
  * ASSIGNED -> ACCEPTED -> (optional ON_THE_WAY) -> IN_SESSION -> COMPLETED
- * ARRIVED -> NO_SHOW. Terminal: COMPLETED, CANCELLED, NO_SHOW.
+ * A confirmed, unstarted visit can be marked missed after its scheduled start.
  */
 const HOME_VISIT_ACTIONS: Record<HomeVisitStatus, readonly HomeVisitAction[]> = {
   REQUESTED: [],
@@ -43,18 +43,27 @@ const HOME_VISIT_ACTIONS: Record<HomeVisitStatus, readonly HomeVisitAction[]> = 
     { slug: "on-the-way", label: "On the way (optional)" },
   ],
   ON_THE_WAY: [{ slug: "start", label: "Start session" }],
-  ARRIVED: [
-    { slug: "start", label: "Start session" },
-    { slug: "no-show", label: "No-show" },
-  ],
+  ARRIVED: [{ slug: "start", label: "Start session" }],
   IN_SESSION: [{ slug: "complete", label: "Complete" }],
   COMPLETED: [],
   CANCELLED: [],
   NO_SHOW: [],
 };
 
-export function availableHomeVisitActions(status: string): readonly HomeVisitAction[] {
-  return HOME_VISIT_ACTIONS[status as HomeVisitStatus] ?? [];
+export function canReportMissedVisit(status: string, bookingStatus: string) {
+  return bookingStatus === "CONFIRMED" &&
+    ["ACCEPTED", "ON_THE_WAY", "ARRIVED"].includes(status);
+}
+
+export function availableHomeVisitActions(
+  status: string,
+  pastStart = false,
+): readonly HomeVisitAction[] {
+  const actions = HOME_VISIT_ACTIONS[status as HomeVisitStatus] ?? [];
+  if (pastStart && canReportMissedVisit(status, "CONFIRMED")) {
+    return [...actions, { slug: "no-show", label: "Patient not available" }];
+  }
+  return actions;
 }
 
 /** Local calendar-day key (YYYY-M-D of local parts) for a Date. */

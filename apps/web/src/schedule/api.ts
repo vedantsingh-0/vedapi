@@ -44,6 +44,6 @@ export function runHomeVisitAction(
 ): Promise<HomeVisitActionResult> {
   return api.patch<HomeVisitActionResult>(
     `/api/home-visits/${bookingId}/${action.slug}`,
-    {},
+    action.slug === "no-show" ? { confirmNoShow: true } : {},
   );
 }

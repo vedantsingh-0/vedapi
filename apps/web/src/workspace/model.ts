@@ -67,8 +67,8 @@ export const initials = (name: string) =>
     .map((s) => s[0])
     .join("")
     .toUpperCase();
-export function actions(v: Appointment) {
-  if (v.homeVisitId) return availableHomeVisitActions(v.status);
+export function actions(v: Appointment, pastStart = false) {
+  if (v.homeVisitId) return availableHomeVisitActions(v.status, pastStart);
   if (v.type === "Clinic" && v.status === "REQUESTED")
     return [
       { slug: "accept", label: "Accept" },

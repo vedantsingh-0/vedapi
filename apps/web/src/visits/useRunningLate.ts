@@ -9,10 +9,14 @@ export function isRunningLate(status: string, start: string, now: number) {
 }
 
 export function useRunningLate(status: string, start: string, home: boolean) {
+  return usePastStart(start, home && awaitingSession(status));
+}
+
+export function usePastStart(start: string, enabled: boolean) {
   const [, refresh] = useState(0);
-  const late = home && isRunningLate(status, start, Date.now());
+  const late = enabled && Date.now() > Date.parse(start);
   useEffect(() => {
-    if (!home || late || !awaitingSession(status)) return;
+    if (!enabled || late) return;
     const at = Date.parse(start);
     if (!Number.isFinite(at)) return;
     // Refresh at the scheduled instant, including when a detail dialog is open.
@@ -24,6 +28,6 @@ export function useRunningLate(status: string, start: string, home: boolean) {
     }
     schedule();
     return () => window.clearTimeout(timer);
-  }, [home, late, status, start]);
+  }, [enabled, late, start]);
   return late;
 }

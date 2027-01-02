@@ -54,9 +54,11 @@ describe("HomeVisit status transitions (Task 8 regression)", () => {
     }
   });
 
-  it("allows ARRIVED -> NO_SHOW and no other no-show source", () => {
-    expect(isValidHomeVisitTransition("ARRIVED", "NO_SHOW")).toBe(true);
-    for (const s of ["REQUESTED", "ASSIGNED", "ACCEPTED", "ON_THE_WAY", "IN_SESSION"] as const) {
+  it("allows no-show only after acceptance and before the session", () => {
+    for (const s of ["ACCEPTED", "ON_THE_WAY", "ARRIVED"] as const) {
+      expect(isValidHomeVisitTransition(s, "NO_SHOW")).toBe(true);
+    }
+    for (const s of ["REQUESTED", "ASSIGNED", "IN_SESSION"] as const) {
       expect(isValidHomeVisitTransition(s, "NO_SHOW")).toBe(false);
     }
   });
