@@ -6,6 +6,7 @@ import { prisma } from "./db.js";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
+import visitFees from "./modules/admin/commissions.js";
 import adminRoutes from "./modules/admin/routes.js";
 import authRoutes from "./modules/auth/routes/auth.js";
 import patientRoutes from "./modules/patient/routes/patient.js";
@@ -80,6 +81,7 @@ app.use(express.json());
 
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/visit-fees", visitFees);
 app.use("/api/patients", patientRoutes);
 app.use("/api/physiotherapists", physiotherapistRoutes);
 app.use("/api/specialties", specialtyRoutes);

@@ -11,6 +11,7 @@ import {
 import { api, ApiError } from "@/api/client";
 import type { AuthUser } from "@/auth/context";
 import { indiaDate } from "@/visits/api";
+import { Commissions } from "./Commissions";
 import { Brand } from "./Brand";
 import { dateLabel, time, clock } from "./schedule";
 
@@ -459,6 +460,7 @@ export function Reception({
   busy: boolean;
 }) {
   const [params, setParams] = useSearchParams();
+  const fees = params.get("view") === "fees";
   const filter = params.get("filter") || "";
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Queue>();
@@ -470,6 +472,7 @@ export function Reception({
     setRevision((n) => n + 1);
   }
   useEffect(() => {
+    if (fees) return;
     let cancelled = false;
     setData(undefined);
     setError("");
@@ -493,7 +496,7 @@ export function Reception({
     return () => {
       cancelled = true;
     };
-  }, [page, revision, filter]);
+  }, [page, revision, filter, fees]);
   return (
     <main className="vedapi ad-desk">
       <header>
@@ -522,73 +525,90 @@ export function Reception({
             Refresh
           </button>
         </div>
-        <DelayedVisits revision={revision} />
-        <div className="ad-row ad-controls">
-          <h2>Intro calls{data ? " · " + data.total : ""}</h2>
-          <p>30-minute slots · India time</p>
-        </div>
-        <nav className="ad-nav" aria-label="Filter callbacks">
-          {[
-            ["", "All open"],
-            ["today", "Due today & overdue"],
-            ["mine", "My calls"],
-            ["unclaimed", "Unassigned"],
-          ].map(([id, label]) => (
-            <button
-              key={id}
-              aria-pressed={filter === id}
-              onClick={() => {
-                setPage(1);
-                setNotice("");
-                setParams(id ? { filter: id } : {});
-              }}
-            >
-              {label}
-            </button>
-          ))}
+        <nav className="ad-nav" aria-label="Reception work">
+          <button aria-pressed={!fees} onClick={() => setParams({})}>
+            Calls
+          </button>
+          <button
+            aria-pressed={fees}
+            onClick={() => setParams({ view: "fees" })}
+          >
+            Visit fees
+          </button>
         </nav>
-        {notice && (
-          <p role="status" className="ad-notice">
-            {notice}
-          </p>
-        )}
-        {error ? (
-          <p className="admin-error" role="alert">
-            {error}
-          </p>
-        ) : !data ? (
-          <p role="status">Loading calls…</p>
-        ) : !data.calls.length ? (
-          <p className="ad-empty">No open calls.</p>
+        {fees ? (
+          <Commissions reception revision={revision} />
         ) : (
-          <div className="ad-entries">
-            {data.calls.map((c) => (
-              <CallRow
-                key={c.id}
-                isAdmin={user.role === "PLATFORM_ADMIN"}
-                call={c}
-                refresh={refresh}
-              />
-            ))}
-          </div>
-        )}
-        {data && data.pages > 1 && (
-          <div className="ad-row ad-pages">
-            <button disabled={page <= 1} onClick={() => setPage(page - 1)}>
-              <ArrowLeft size={16} />
-              Previous
-            </button>
-            <span>
-              {page} of {data.pages}
-            </span>
-            <button
-              disabled={page >= data.pages}
-              onClick={() => setPage(page + 1)}
-            >
-              Next
-              <ArrowRight size={16} />
-            </button>
-          </div>
+          <>
+            <DelayedVisits revision={revision} />
+            <div className="ad-row ad-controls">
+              <h2>Intro calls{data ? " · " + data.total : ""}</h2>
+              <p>30-minute slots · India time</p>
+            </div>
+            <nav className="ad-nav" aria-label="Filter callbacks">
+              {[
+                ["", "All open"],
+                ["today", "Due today & overdue"],
+                ["mine", "My calls"],
+                ["unclaimed", "Unassigned"],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  aria-pressed={filter === id}
+                  onClick={() => {
+                    setPage(1);
+                    setNotice("");
+                    setParams(id ? { filter: id } : {});
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+            {notice && (
+              <p role="status" className="ad-notice">
+                {notice}
+              </p>
+            )}
+            {error ? (
+              <p className="admin-error" role="alert">
+                {error}
+              </p>
+            ) : !data ? (
+              <p role="status">Loading calls…</p>
+            ) : !data.calls.length ? (
+              <p className="ad-empty">No open calls.</p>
+            ) : (
+              <div className="ad-entries">
+                {data.calls.map((c) => (
+                  <CallRow
+                    key={c.id}
+                    isAdmin={user.role === "PLATFORM_ADMIN"}
+                    call={c}
+                    refresh={refresh}
+                  />
+                ))}
+              </div>
+            )}
+            {data && data.pages > 1 && (
+              <div className="ad-row ad-pages">
+                <button disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                  <ArrowLeft size={16} />
+                  Previous
+                </button>
+                <span>
+                  {page} of {data.pages}
+                </span>
+                <button
+                  disabled={page >= data.pages}
+                  onClick={() => setPage(page + 1)}
+                >
+                  Next
+                  <ArrowRight size={16} />
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </main>

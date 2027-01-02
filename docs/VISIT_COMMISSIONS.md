@@ -1,0 +1,13 @@
+# Visit commissions
+
+The administrator opens **Commissions** in the admin desk. **Upcoming fees** and **Visit fees** on the reception desk allow staff to enter the agreed final amount. The receptionist needs an active clinic assignment and can enter an initial fee for that clinic only. A calls-only user cannot use the fee API. The platform administrator can set an absent fee on a completed visit and correct an existing fee with a reason.
+
+A completed booking appears once. The report derives its rows from booked visits and uses the scheduled visit month in India time. It does not copy the patient's clinical notes, address or contact details. Cancelled, expired, declined, rescheduled and missed visits do not earn commission. A repeated visit starts with its own fee. A completed visit without a fee is marked **Fee pending** and excluded from the monetary totals. The summary covers the current page. The CSV includes all matching completed visits for the applied filters, up to 5,000 rows. Use a month or provider filter for larger exports. Store exports privately.
+
+Fees and receipts use integer paise. Commission is 20% of the agreed fee rounded to the nearest paisa. Received means money collected by Vedapi from the physiotherapist. This is a record of offline transactions and does not charge a patient or move money. Use a UPI transaction reference for UPI receipts. The timestamp records when staff entered the receipt. Correct an error with a reversal and a new receipt. Fee corrections and reversals retain the original record and the staff member's ID. Never enter medical details or payment credentials in the reason field.
+
+## Deployment
+
+Verify the staging database, migration history and backup before applying the new migration. Apply only the new `20270102160000_visit_commissions` migration to the already provisioned staging database using the trusted migration role. The staging runtime needs SELECT and INSERT access to `public.commission_entries` only. It must not have UPDATE or DELETE on that table. The staging role is `vedapi_staging`. Configure an equivalent dedicated role and policies separately before any production deployment.
+
+Deploy the web and API together. Check the admin page with synthetic completed visits. Verify a ₹700 visit shows ₹140 due and a ₹50 payment leaves ₹90 due. Check a ₹900 visit with ₹180 paid shows zero due. Verify a duplicate submission fails, another clinic cannot change the fee and a patient cannot read the report. Confirm the previous app version can run with the additive table present. On rollback, retain that table and all recorded payments.

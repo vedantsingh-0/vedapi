@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { AuthContext } from "@/auth/useAuth";
 import type { AuthUser } from "@/auth/context";
+import { commissionCsv } from "@/admin/Commissions";
 import { CallRow } from "@/admin/Reception";
 import AdminPage from "@/pages/AdminPage";
 import { BookingItem } from "@/admin/Operations";
@@ -266,4 +267,35 @@ it("shows the booking and date in IST and links to the right clinician's open sl
   expect(slots).toContain("11:00 AM");
   expect(slots).not.toContain("11:15 AM");
   expect(slots).toContain("Unavailable");
+});
+
+it("shows the commission report only on the administration desk", () => {
+  expect(render(user, "/admin?view=commissions")).toContain("Completed visits");
+  expect(
+    render({ ...user, role: "PATIENT" }, "/admin?view=commissions"),
+  ).not.toContain("Commissions");
+  expect(
+    render(
+      { ...user, role: "RECEPTIONIST", clinicId: "test" },
+      "/receptionist",
+    ),
+  ).toContain("Visit fees");
+});
+it("exports rupee amounts, blank unknown fees and safe spreadsheet text", () => {
+  const visit = {
+    id: "TEST-01",
+    patientId: "P-01",
+    status: "COMPLETED",
+    visitType: "HOME_VISIT" as const,
+    scheduledStart: "2027-01-02T06:00:00Z",
+    physiotherapist: { id: "a", displayName: '=1+2,"A"' },
+    version: 1,
+  };
+  const csv = commissionCsv([
+    { ...visit, fee: 70000, commission: 14000, paid: 5000, due: 9000 },
+    { ...visit, fee: null, paid: 0 },
+  ]);
+  expect(csv).toContain('"700.00","140.00","50.00","90.00","Due"');
+  expect(csv).toContain('"","","0.00","","Fee pending"');
+  expect(csv).toContain('"\'=1+2,""A"""');
 });

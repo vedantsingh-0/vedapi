@@ -1,0 +1,58 @@
+.vc-ledger .ad-row h2 {
+  margin-block: 0.5rem;
+}
+.vc-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+.vc-values > div {
+  background: #fff;
+  border: 1px solid var(--line);
+  padding: 0.8rem 1rem;
+  border-radius: 0.75rem;
+}
+.vc-values dd {
+  font-size: 1.2rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.vc-ledger .ad-filters > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.6rem 1rem;
+  background: var(--green);
+  color: white;
+  border-radius: 0.7rem;
+  font-weight: 600;
+}
+.vc-ledger .ad-filters > button:disabled {
+  opacity: 0.55;
+}
+.vc-ledger .ad-entry-body .vc-values {
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+}
+.vc-ledger .ad-history li {
+  padding-block: 0.4rem;
+}
+.vc-ledger .ad-filters input {
+  width: 100%;
+}
+@media (max-width: 600px) {
+  .vc-ledger .ad-filters label {
+    width: 100%;
+  }
+  .vc-ledger .ad-entry summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+  }
+  .vc-ledger .ad-entry summary > div:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+  .vc-ledger .ad-entry summary > svg {
+    justify-self: end;
+  }
+}

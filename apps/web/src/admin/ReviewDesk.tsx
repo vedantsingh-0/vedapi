@@ -16,6 +16,7 @@ import { api, ApiError } from "@/api/client";
 import { Application } from "./Application";
 import { statusName, type Applicant, type Status } from "./model";
 import { Brand } from "./Brand";
+import { Commissions } from "./Commissions";
 import { Operations } from "./Operations";
 
 type Overview = {
@@ -48,6 +49,7 @@ export function ReviewDesk({
   const applicant = params.get("applicant");
   const view =
     value === "work" ||
+    value === "commissions" ||
     value === "bookings" ||
     value === "slots" ||
     value === "calls" ||
@@ -159,7 +161,10 @@ export function ReviewDesk({
             <RefreshCw size={16} /> Refresh
           </button>
         </div>
-        <HolidayAlerts revision={revision} refresh={() => setRevision(n=>n+1)} />
+        <HolidayAlerts
+          revision={revision}
+          refresh={() => setRevision((n) => n + 1)}
+        />
         <div className="ad-metrics">
           <div>
             <span>Patients</span>
@@ -213,6 +218,13 @@ export function ReviewDesk({
           </button>
           <button
             type="button"
+            aria-pressed={view === "commissions"}
+            onClick={() => setParams({ view: "commissions" })}
+          >
+            Commissions
+          </button>
+          <button
+            type="button"
             aria-pressed={view === "slots"}
             onClick={() => setParams({ view: "slots" })}
           >
@@ -223,7 +235,9 @@ export function ReviewDesk({
             Receptionist
           </Link>
         </nav>
-        {view === "work" ? (
+        {view === "commissions" ? (
+          <Commissions revision={revision} />
+        ) : view === "work" ? (
           <WorkDesk revision={revision} />
         ) : view !== "applications" ? (
           <Operations view={view} revision={revision} />
