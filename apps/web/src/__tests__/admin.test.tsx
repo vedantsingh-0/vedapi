@@ -62,6 +62,9 @@ const render = (current: AuthUser | null, url = "/admin") =>
   );
 it("keeps the admin desk separate from other roles and public signup", () => {
   expect(render(null)).toContain("Admin sign in");
+  for (const route of ["/admin", "/receptionist", "/staff"]) {
+    expect(render(null, route)).toContain("Send email code");
+  }
   expect(render(null, "/staff")).toContain("Staff sign in");
   expect(render(null)).not.toContain("Create an account");
   for (const role of ["PATIENT", "PHYSIOTHERAPIST", "CLINIC_ADMIN"]) {

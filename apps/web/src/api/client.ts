@@ -5,7 +5,7 @@
  * - Attaches the access token to authenticated requests.
  * - Surfaces backend errors as a typed `ApiError` with the contract's
  *   `{ error: { code, message, details } }` shape.
- * - Refreshes the access token via `POST /api/auth/refresh` (the ONLY refresh
+ * - Refreshes the access token via `POST /api/auth/session/:sessionId/refresh` (the ONLY refresh
  *   contract the backend exposes) and retries the original request exactly once
  *   to avoid infinite refresh loops. Refresh itself uses raw fetch so it can
  *   never recurse.
@@ -17,25 +17,34 @@
 export const staffPortal =
   typeof window !== "undefined" &&
   /^\/(staff|admin|receptionist)\/?$/i.test(window.location.pathname);
-const REFRESH_KEY = staffPortal
-  ? "vedapi_staff_refresh_token"
-  : "vedapi_tab_refresh_token";
+const SESSION_KEY = staffPortal
+  ? "vedapi_staff_session_id"
+  : "vedapi_tab_session_id";
 if (typeof window !== "undefined") {
   try {
+    sessionStorage.removeItem("vedapi_staff_refresh_token");
+    sessionStorage.removeItem("vedapi_tab_refresh_token");
     window.localStorage.removeItem("physioflow_refresh_token");
   } catch {
     // Browsers can disallow persistent storage. It is not needed for sign-in.
   }
 }
-const authPath = staffPortal ? "/api/auth/staff" : "/api/auth";
+function sessionPath(id: string) {
+  return "/api/auth/session/" + encodeURIComponent(id);
+}
+export async function closeSession(id: string) {
+  if (renewing?.token === id) await renewing.promise.catch(() => false);
+  await api.post(sessionPath(id) + "/logout", {}, false);
+}
 function storage() {
   return sessionStorage;
 }
-export function storedRefresh() {
-  return storage().getItem(REFRESH_KEY);
+export function storedSessionId() {
+  return storage().getItem(SESSION_KEY);
 }
 
 /** In-memory access token (not persisted to avoid exposing it on disk/XSS reads). */
+let generation = 0;
 let accessToken: string | null = null;
 let renewing: { token: string; promise: Promise<boolean> } | null = null;
 
@@ -57,58 +66,64 @@ export class ApiError extends Error {
   }
 }
 
-function persistRefresh(refreshToken: string): void {
-  storage().setItem(REFRESH_KEY, refreshToken);
+function persistSessionId(sessionId: string): void {
+  storage().setItem(SESSION_KEY, sessionId);
 }
 
-export function setTokens(access: string, refresh: string): void {
+export function setTokens(access: string, sessionId: string): void {
+  persistSessionId(sessionId);
+  generation++;
   accessToken = access;
-  persistRefresh(refresh);
 }
 
 export function clearTokens(): void {
+  generation++;
   accessToken = null;
-  storage().removeItem(REFRESH_KEY);
+  storage().removeItem(SESSION_KEY);
 }
 
-/** True when a refresh token is present (used to decide if a session exists). */
+/** True when a session selector is present (used to decide if a session exists). */
 export function hasStoredSession(): boolean {
-  return storage().getItem(REFRESH_KEY) !== null;
+  return storage().getItem(SESSION_KEY) !== null;
 }
 
 /**
  * Refresh the access token using the backend contract:
- * POST /api/auth/refresh  body { refreshToken }  -> { accessToken, refreshToken }.
+ * POST /api/auth/session/:sessionId/refresh  body {}  -> { accessToken, sessionId }.
  *
  * Uses raw fetch (never `request`) so it cannot trigger another refresh loop.
  * Returns false for a revoked session; transient failures can be retried.
  */
 export async function refreshAccessToken(): Promise<boolean> {
-  const refreshToken = storage().getItem(REFRESH_KEY);
-  if (!refreshToken) return false;
-  if (renewing?.token === refreshToken) return renewing.promise;
+  const sessionId = storage().getItem(SESSION_KEY);
+  if (!sessionId) return false;
+  if (renewing?.token === sessionId) return renewing.promise;
   // Only coalesce refreshes in this tab. Other tabs have independent sessions.
-  const promise = rotate(refreshToken);
-  renewing = { token: refreshToken, promise };
+  const promise = rotate(sessionId);
+  renewing = { token: sessionId, promise };
   try {
     return await promise;
   } finally {
     if (renewing?.promise === promise) renewing = null;
   }
 }
-async function rotate(refreshToken: string): Promise<boolean> {
+async function rotate(sessionId: string): Promise<boolean> {
   try {
-    const res = await fetch(authPath + "/refresh", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken }),
-      signal: AbortSignal.timeout(20000),
-    });
+    const res = await fetch(
+      sessionPath(sessionId) + (staffPortal ? "/staff/refresh" : "/refresh"),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(20000),
+      },
+    );
 
     const data = (await res.json()) as {
       error?: { code?: string };
       accessToken?: string;
-      refreshToken?: string;
+      sessionId?: string;
     };
     if (
       !res.ok &&
@@ -121,12 +136,13 @@ async function rotate(refreshToken: string): Promise<boolean> {
       ].includes(data.error?.code ?? "")
     )
       return false;
-    if (!res.ok || !data.accessToken || !data.refreshToken) throw new Error();
+    if (!res.ok || !data.accessToken || data.sessionId !== sessionId)
+      throw new Error();
 
     // A response that arrived after sign-out or a different sign-in must not restore the old account.
-    if (storage().getItem(REFRESH_KEY) !== refreshToken) return false;
+    if (storage().getItem(SESSION_KEY) !== sessionId) return false;
     accessToken = data.accessToken;
-    persistRefresh(data.refreshToken);
+
     return true;
   } catch {
     throw new ApiError(
@@ -151,6 +167,7 @@ async function request<T>(
   isRetry = false,
 ): Promise<T> {
   const original = accessToken;
+  const session = generation;
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.idempotencyKey)
@@ -164,14 +181,21 @@ async function request<T>(
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
+  if ((options.auth ?? true) && session !== generation)
+    throw new ApiError(
+      401,
+      "SESSION_CHANGED",
+      "Account changed. Please try again.",
+    );
+
   // On an authenticated 401, try ONE refresh + ONE retry (no infinite loops).
   if (res.status === 401 && !isRetry && (options.auth ?? true)) {
     if (original !== accessToken && accessToken)
       return request<T>(path, options, true);
-    const stored = storage().getItem(REFRESH_KEY);
+    const stored = storage().getItem(SESSION_KEY);
     const refreshed = await refreshAccessToken();
     if (refreshed) return request<T>(path, options, true);
-    if (stored === storage().getItem(REFRESH_KEY)) {
+    if (stored === storage().getItem(SESSION_KEY)) {
       clearTokens();
       window.dispatchEvent(new Event("vedapi:session-expired"));
     }
@@ -200,8 +224,12 @@ async function request<T>(
 export const api = {
   get: <T>(path: string, auth = true) =>
     request<T>(path, { method: "GET", auth }),
-  post: <T>(path: string, body?: unknown, auth = true, idempotencyKey?: string) =>
-    request<T>(path, { method: "POST", body, auth, idempotencyKey }),
+  post: <T>(
+    path: string,
+    body?: unknown,
+    auth = true,
+    idempotencyKey?: string,
+  ) => request<T>(path, { method: "POST", body, auth, idempotencyKey }),
   book: <T>(body: object, idempotencyKey: string) =>
     request<T>("/api/bookings", { method: "POST", body, idempotencyKey }),
   patch: <T>(path: string, body?: unknown) =>

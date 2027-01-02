@@ -11,6 +11,7 @@ const REFRESH_TOKEN_EXPIRY = process.env.JWT_REFRESH_TOKEN_EXPIRY || "7d";
 const REFRESH_TOKEN_HMAC_KEY = process.env.JWT_REFRESH_SECRET!;
 
 export interface AccessTokenPayload {
+  tokenId?: string;
   sub: string;
   authVersion?: number;
   email: string | null;
@@ -19,6 +20,8 @@ export interface AccessTokenPayload {
 }
 
 export interface RefreshTokenPayload {
+  sessionId: string;
+  role: string;
   sub: string;
   authVersion?: number;
   tokenId: string;
@@ -26,19 +29,24 @@ export interface RefreshTokenPayload {
 
 export function generateAccessToken(payload: AccessTokenPayload): string {
   return jwt.sign(payload, ACCESS_TOKEN_SECRET, {
+    audience: "vedapi-access-v2",
     expiresIn: ACCESS_TOKEN_EXPIRY as jwt.SignOptions["expiresIn"],
   });
 }
 
 export function generateRefreshToken(payload: RefreshTokenPayload): string {
   return jwt.sign(payload, REFRESH_TOKEN_SECRET, {
+    audience: "vedapi-refresh-v2",
     expiresIn: REFRESH_TOKEN_EXPIRY as jwt.SignOptions["expiresIn"],
   });
 }
 
 export function verifyAccessToken(token: string): AccessTokenPayload | null {
   try {
-    return jwt.verify(token, ACCESS_TOKEN_SECRET) as AccessTokenPayload;
+    return jwt.verify(token, ACCESS_TOKEN_SECRET, {
+      algorithms: ["HS256"],
+      audience: "vedapi-access-v2",
+    }) as AccessTokenPayload;
   } catch {
     return null;
   }
@@ -46,7 +54,10 @@ export function verifyAccessToken(token: string): AccessTokenPayload | null {
 
 export function verifyRefreshToken(token: string): RefreshTokenPayload | null {
   try {
-    return jwt.verify(token, REFRESH_TOKEN_SECRET) as RefreshTokenPayload;
+    return jwt.verify(token, REFRESH_TOKEN_SECRET, {
+      algorithms: ["HS256"],
+      audience: "vedapi-refresh-v2",
+    }) as RefreshTokenPayload;
   } catch {
     return null;
   }
@@ -84,15 +95,21 @@ export async function createRefreshTokenRecord(
 
 export async function validateRefreshToken(
   token: string,
-): Promise<{ userId: string; tokenId: string } | null> {
+  sessionId: string,
+): Promise<{
+  userId: string;
+  tokenId: string;
+  role: string;
+  authVersion: number;
+} | null> {
   const payload = verifyRefreshToken(token);
-  if (!payload?.tokenId) return null;
+  if (!payload?.tokenId || payload.sessionId !== sessionId) return null;
 
   const tokenHash = hmacRefreshToken(token);
 
   const storedToken = await prisma.refreshToken.findUnique({
     where: { id: payload.tokenId },
-    include: { user: true },
+    include: { user: { select: { authVersion: true } } },
   });
 
   if (!storedToken || storedToken.userId !== payload.sub) return null;
@@ -102,7 +119,12 @@ export async function validateRefreshToken(
 
   if (storedToken.tokenHash !== tokenHash) return null;
 
-  return { userId: storedToken.userId, tokenId: storedToken.id };
+  return {
+    userId: storedToken.userId,
+    tokenId: storedToken.id,
+    role: payload.role,
+    authVersion: storedToken.user.authVersion,
+  };
 }
 
 export async function revokeRefreshToken(

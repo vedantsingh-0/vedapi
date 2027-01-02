@@ -281,7 +281,7 @@ describe("Session refresh", () => {
       removeItem: (k: string) => storage.delete(k),
     });
     const fetch = vi.fn(async () =>
-      Response.json({ accessToken: "new", refreshToken: "new-refresh" }),
+      Response.json({ accessToken: "new", sessionId: "refresh" }),
     );
     vi.stubGlobal("fetch", fetch);
     setTokens("original", "refresh");
@@ -305,7 +305,7 @@ describe("Session refresh", () => {
       await expect(refreshAccessToken()).rejects.toMatchObject({
         code: "SESSION_RETRY",
       });
-      expect(storage.get("vedapi_tab_refresh_token")).toBe("refresh");
+      expect(storage.get("vedapi_tab_session_id")).toBe("refresh");
     }
     expect(await refreshAccessToken()).toBe(true);
   });

@@ -1,3 +1,4 @@
+import { cookie, sessionPost } from "./cookie-session.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID, generateKeyPairSync } from "node:crypto";
 import jwt from "jsonwebtoken";
@@ -385,9 +386,7 @@ describe("Patient home visit flow", () => {
     await review(admin.token, "REJECTED").expect(200);
     await myProfile().expect(403);
     expect((await login()).status).toBe(403);
-    await request(app)
-      .post("/api/auth/refresh")
-      .send({ refreshToken: approved.body.refreshToken })
+    await sessionPost(approved)
       .expect(401);
     await db.user.update({
       where: { id: user.id },
@@ -727,13 +726,23 @@ describe("Patient home visit flow", () => {
         .post("/api/auth/" + portal + "login")
         .send(credentials);
     await login("").expect(400);
-    const staff = await login("staff/").expect(200);
-    const refresh = (portal: string, token: string) =>
-      request(app)
-        .post("/api/auth/" + portal + "refresh")
-        .send({ refreshToken: token });
-    await refresh("", staff.body.refreshToken).expect(401);
-    await refresh("staff/", staff.body.refreshToken).expect(200);
+    await login("staff/").expect(400);
+    const startStaff = (password: string) => request(app)
+      .post("/api/auth/staff/email-code").send({ ...credentials, password });
+    await startStaff("incorrect").expect(401);
+    expect(localCodes.has(credentials.email)).toBe(false);
+    const challenge = await startStaff(credentials.password).expect(202);
+    expect(challenge.headers["set-cookie"]).toBeUndefined();
+    expect(challenge.body.accessToken).toBeUndefined();
+    const code = localCodes.get(credentials.email)!;
+    const verify = (emailCode: string) => request(app).post("/api/auth/staff/login")
+      .send({ ...credentials, emailCode });
+    await verify(code === "000000" ? "123456" : "000000").expect(400);
+    const staff = await verify(code).expect(200);
+    await verify(code).expect(400);
+    expect(staff.body.refreshToken).toBeUndefined();
+    await sessionPost(staff).expect(401);
+    await sessionPost(staff, "staff/refresh").expect(200);
     const care = {
       email: run + "carelogin@example.test",
       password: randomUUID(),
@@ -748,9 +757,9 @@ describe("Patient home visit flow", () => {
       })
       .expect(201);
     users.push(patientLogin.body.user.id);
-    await request(app).post("/api/auth/staff/login").send(care).expect(401);
-    await refresh("staff/", patientLogin.body.refreshToken).expect(401);
-    await refresh("", patientLogin.body.refreshToken).expect(200);
+    await request(app).post("/api/auth/staff/email-code").send(care).expect(401);
+    await sessionPost(patientLogin, "staff/refresh").expect(401);
+    await sessionPost(patientLogin).expect(200);
   });
   it("only allows active platform admins to see aggregate totals and applications", async () => {
     const admin = await person("PLATFORM_ADMIN", "owner");
@@ -982,29 +991,36 @@ describe("Patient home visit flow", () => {
       })
       .expect(201);
     users.push(signup.body.user.id);
-    const refresh = (refreshToken: string) =>
-      request(app).post("/api/auth/refresh").send({ refreshToken });
-    const results = await Promise.all([
-      refresh(signup.body.refreshToken),
-      refresh(signup.body.refreshToken),
-    ]);
+    expect(signup.body.refreshToken).toBeUndefined();
+    const header = signup.headers["set-cookie"][0];
+    for (const flag of ["HttpOnly","Secure","SameSite=Strict","Path=/api/auth/session/" + signup.body.sessionId]) {
+      expect(header).toContain(flag);
+    }
+    const path = "/api/auth/session/" + signup.body.sessionId + "/refresh";
+    await request(app).post(path).send({}).expect(401);
+    await request(app).post("/api/auth/session/" + randomUUID() + "/refresh").set("Cookie",cookie(signup)).send({}).expect(401);
+    await request(app).post(path).set("Cookie", cookie(signup)).set("Origin", "https://other.example").send({}).expect(403);
+    await request(app).post(path).set("Cookie", cookie(signup)).set("Sec-Fetch-Site", "cross-site").send({}).expect(403);
+    await request(app).post(path).send({ refreshToken: "legacy" }).expect(400);
+    const results = await Promise.all([sessionPost(signup), sessionPost(signup)]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
-    const rotated = results.find((r) => r.status === 200)!.body;
-    expect(rotated.refreshToken).not.toBe(signup.body.refreshToken);
+    const rotated = results.find((r) => r.status === 200)!;
+    expect(rotated.body.refreshToken).toBeUndefined();
+    expect(rotated.body.sessionId).toBe(signup.body.sessionId);
+    expect(cookie(rotated)).not.toBe(cookie(signup));
     const me = await request(app)
       .get("/api/auth/me")
-      .set("Authorization", auth(rotated.accessToken))
+      .set("Authorization", auth(rotated.body.accessToken))
       .expect(200);
     expect(me.body.user).toMatchObject({
       id: signup.body.user.id,
       role: "PATIENT",
     });
-    await refresh(signup.body.refreshToken).expect(401);
-    await request(app)
-      .post("/api/auth/logout")
-      .send({ refreshToken: rotated.refreshToken })
-      .expect(200);
-    await refresh(rotated.refreshToken).expect(401);
+    await sessionPost(signup).expect(401);
+    const signedOut = await sessionPost(rotated, "logout").expect(200);
+    expect(signedOut.headers["set-cookie"][0]).toContain("Expires=Thu, 01 Jan 1970");
+    await sessionPost(rotated).expect(401);
+    await request(app).get("/api/auth/me").set("Authorization", auth(rotated.body.accessToken)).expect(403);
   });
   it("allows a new patient to save their address and find a provider using the public catalog", async () => {
     const password = randomUUID();

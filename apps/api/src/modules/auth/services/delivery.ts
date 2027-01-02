@@ -39,6 +39,7 @@ export async function deliver(target: string, code: string, purpose: Purpose) {
   const action = {
     signup: "signup",
     login: "sign-in",
+    staff: "staff sign-in",
     recovery: "password reset",
     documents: "document submission",
   }[purpose];

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import request from "supertest";
+import { sessionPost } from "./cookie-session.js";
 import app from "../../src/index.js";
 import { prisma } from "../../src/db.js";
 
@@ -187,7 +188,7 @@ it("does not disclose an unknown account or allow staff and legacy contacts to r
   expect(
     (await post("recovery/email-code", { email }).expect(202)).body,
   ).toEqual(response.body);
-  await post("staff/login", { email, password }).expect(200);
+  await post("staff/login", { email, password }).expect(400);
 });
 
 async function sendLoginCode() {
@@ -250,7 +251,7 @@ it("accepts a fresh sign-in code only once, even with concurrent requests", asyn
     emailCode: reset,
     password: randomUUID(),
   }).expect(200);
-  await post("refresh", { refreshToken: session.body.refreshToken }).expect(
+  await sessionPost(session).expect(
     401,
   );
   await request(app)
@@ -291,7 +292,8 @@ it("does not leak registered addresses, create accounts or grant staff or legacy
   expect((await post("email-login", login).expect(401)).body).toEqual(
     missing.body,
   );
-  await post("staff/login", { email, password }).expect(200);
+  await post("staff/login", { email, password }).expect(400);
+  await post("staff/login", { email, password, emailCode: login.emailCode }).expect(400);
   await post("login", { ...login, password }).expect(401);
   await advanceCooldown();
   await sendLoginCode();
@@ -454,7 +456,7 @@ it("does not renew a public session after the email is no longer verified", asyn
     emailCode: await send(),
   }).expect(201);
   await prisma.user.update({ where: { email }, data: { emailVerified: null } });
-  await post("refresh", { refreshToken: account.body.refreshToken }).expect(
+  await sessionPost(account).expect(
     401,
   );
 });

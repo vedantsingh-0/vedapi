@@ -54,6 +54,10 @@ app.use(
 );
 if (!staging && process.env.NODE_ENV !== "production") app.use(morgan("dev"));
 app.use(correlationId);
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
+  next();
+});
 
 app.get("/api/health", async (_req, res) => {
   if (staging) {
