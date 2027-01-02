@@ -42,7 +42,7 @@ const sections = [
   ["book", "Book a visit", CalendarPlus],
   ["call", "Book a call", PhoneCall],
   ["appointments", "Appointments", CalendarDays],
-  ["tracking", "Visit tracking", Navigation],
+  ["tracking", "Visit updates", Navigation],
   ["notes", "Session notes", FileText],
   ["addresses", "Addresses", MapPin],
   ["referrals", "Referrals", Gift],
@@ -68,7 +68,7 @@ function Overview({
   now: number;
   name: string;
   open: (v: Visit) => void;
-  go: (page: Page) => void;
+  go: (page: Page, visit?: Visit) => void;
 }) {
   const { completed } = divide(visits, now);
   const [selected, select] = useState("");
@@ -99,7 +99,8 @@ function Overview({
       {trip && (
         <TripBanner
           name={trip.booking.physiotherapist.displayName}
-          open={() => go("tracking")}
+          start={start(trip)}
+          open={() => go("tracking", trip)}
         />
       )}
       <div className="pt-grid">
@@ -239,7 +240,12 @@ export function PatientPortal({
     };
   }, [load, invalidate]);
   useEffect(() => {
-    if (demo || !["overview", "appointments"].includes(page) || saving) return;
+    if (
+      demo ||
+      !["overview", "appointments", "tracking"].includes(page) ||
+      saving
+    )
+      return;
     const interval = window.setInterval(() => {
       if (!document.hidden && !busy) void load(true);
     }, 10000);
@@ -265,7 +271,14 @@ export function PatientPortal({
           }
         : undefined,
     );
-    setParams(target === "overview" ? {} : { view: target });
+    setParams(
+      target === "overview"
+        ? {}
+        : {
+            view: target,
+            ...(target === "tracking" && v ? { trip: v.bookingId } : {}),
+          },
+    );
   }
   const open = (v: Visit) => {
     setDetailPage(page);
@@ -290,13 +303,11 @@ export function PatientPortal({
     }
   }
   const travelling = visits?.filter((v) => v.status === "ON_THE_WAY");
-  const trip =
-    travelling?.find((v) => v.bookingId === params.get("trip")) ??
-    travelling?.[0];
-  const track = (v: Visit) => {
-    go("tracking");
-    setParams({ view: "tracking", trip: v.bookingId });
-  };
+  const tripId = params.get("trip");
+  const trip = tripId
+    ? travelling?.find((v) => v.bookingId === tripId)
+    : travelling?.[0];
+  const track = (v: Visit) => go("tracking", v);
   const sidebar = (
     <>
       <div className="ws-side-brand">
@@ -561,7 +572,13 @@ export function PatientPortal({
               />
             ) : (
               <div className="ws-empty">
-                No home visit is currently on the way.
+                <p>No home visit is currently on the way.</p>
+                <button
+                  className="ws-secondary"
+                  onClick={() => go("appointments")}
+                >
+                  View appointments
+                </button>
               </div>
             )
           ) : page === "addresses" ? (

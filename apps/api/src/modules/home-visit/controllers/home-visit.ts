@@ -219,7 +219,7 @@ export async function markArrivedController(
 
 /**
  * PATCH /api/home-visits/:id/start
- * ARRIVED → IN_SESSION (assigned physiotherapist only).
+ * ACCEPTED, ON_THE_WAY or ARRIVED → IN_SESSION (assigned physiotherapist only).
  */
 export async function startSessionController(
   req: Request,
@@ -255,7 +255,7 @@ export async function completeHomeVisitController(
 
 /**
  * PATCH /api/home-visits/:id/no-show
- * ARRIVED → NO_SHOW (assigned physiotherapist only).
+ * Confirmed, unstarted home visit → NO_SHOW (assigned physiotherapist only, after scheduled start).
  */
 export async function markNoShowController(
   req: Request,

@@ -1,3 +1,4 @@
+import { useRunningLate } from "@/visits/useRunningLate";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, CalendarDays, ChevronDown } from "lucide-react";
@@ -18,6 +19,7 @@ type View = "bookings" | "calls" | "slots" | "treatments";
 export function BookingItem({ item }: { item: Booking }) {
   // The booking row holds a slot while the home visit awaits acceptance.
   const current = item.homeVisit?.status ?? item.status;
+  const late = useRunningLate(current, item.scheduledStart, !!item.homeVisit);
   const awaiting = current === "ASSIGNED" || current === "REQUESTED";
   const day = indiaDate(Date.parse(item.scheduledStart));
   const params = new URLSearchParams({
@@ -41,8 +43,12 @@ export function BookingItem({ item }: { item: Booking }) {
             {item.physiotherapist.displayName} · {visitName(item.visitType)}
           </small>
         </div>
-        <span className={"ad-state" + (awaiting ? " ad-awaiting" : "")}>
-          {awaiting ? "Awaiting confirmation" : visitStatus(current)}
+        <span className={"ad-state" + (awaiting || late ? " ad-awaiting" : "")}>
+          {awaiting
+            ? "Awaiting confirmation"
+            : late
+              ? "Running late"
+              : visitStatus(current)}
         </span>
         <ChevronDown size={18} />
       </summary>

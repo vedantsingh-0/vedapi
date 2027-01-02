@@ -21,6 +21,7 @@ import {
   assignProviderSchema,
   homeVisitIdParamSchema,
   homeVisitActionSchema,
+  noShowSchema,
   cancelHomeVisitSchema,
   listHomeVisitsQuerySchema,
 } from "../schemas/home-visit.js";
@@ -123,7 +124,7 @@ router.patch(
 router.patch(
   "/:id/no-show",
   authorize("PHYSIOTHERAPIST"),
-  validate(homeVisitActionSchema),
+  validate(noShowSchema),
   markNoShowController
 );
 

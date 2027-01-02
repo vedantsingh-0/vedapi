@@ -18,7 +18,7 @@ import {
 
 const router = Router();
 router.use(authenticate, authorize("RECEPTIONIST", "PLATFORM_ADMIN"));
-const scope = (user: AccessTokenPayload): Prisma.IntroCallWhereInput => {
+const deskScope = (user: AccessTokenPayload) => {
   const clinicId = user.clinicId;
   if (user.role === "RECEPTIONIST" && !clinicId)
     throw ApiError.forbidden("CLINIC_REQUIRED", "No clinic assigned.");
@@ -35,14 +35,48 @@ const scope = (user: AccessTokenPayload): Prisma.IntroCallWhereInput => {
     },
     patient: {
       ...active,
-      user: { ...active.user, role: "PATIENT" },
+      user: { ...active.user, role: "PATIENT" as const },
       ...(user.role === "RECEPTIONIST"
         ? { OR: [{ clinicId }, { clinicId: null }] }
         : {}),
     },
-    status: { in: ["REQUESTED", "CONFIRMED"] },
   };
 };
+const scope = (user: AccessTokenPayload): Prisma.IntroCallWhereInput => ({
+  ...deskScope(user),
+  status: { in: ["REQUESTED", "CONFIRMED"] },
+});
+// Delay is a clock-based dashboard hint, not a new booking status or a GPS claim.
+router.get(
+  "/late-visits",
+  handle(async (req, res) => {
+    const where: Prisma.BookingWhereInput = {
+      visitType: "HOME_VISIT",
+      status: "CONFIRMED",
+      scheduledStart: { lt: new Date() },
+      homeVisit: { status: { in: ["ACCEPTED", "ON_THE_WAY"] } },
+      ...deskScope(req.user!),
+      ...(req.user!.role === "RECEPTIONIST"
+        ? { clinicId: req.user!.clinicId }
+        : {}),
+    };
+    const visits = await prisma.booking.findMany({
+      where,
+      select: {
+        id: true,
+        scheduledStart: true,
+        physiotherapist: { select: { displayName: true } },
+        homeVisit: { select: { status: true } },
+      },
+      orderBy: [{ scheduledStart: "desc" }, { id: "asc" }],
+      take: 51,
+    });
+    res.set("Cache-Control", "private, no-store").json({
+      visits: visits.slice(0, 50),
+      more: visits.length > 50,
+    });
+  }),
+);
 router.get(
   "/calls",
   handle(async (req, res) => {

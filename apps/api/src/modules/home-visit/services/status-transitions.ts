@@ -15,14 +15,14 @@ export type HomeVisitStatus =
  * Valid HomeVisit status transitions.
  * Key: current status, Value: allowed next statuses.
  * Based on the lifecycle:
- * REQUESTED → ASSIGNED → ACCEPTED → ON_THE_WAY → ARRIVED → IN_SESSION → COMPLETED
+ * REQUESTED → ASSIGNED → ACCEPTED → (optional ON_THE_WAY) → IN_SESSION → COMPLETED
  * with CANCELLED/NO_SHOW from appropriate states
  */
 const VALID_TRANSITIONS: Record<HomeVisitStatus, HomeVisitStatus[]> = {
   REQUESTED: ["ASSIGNED", "CANCELLED"],
   ASSIGNED: ["ACCEPTED", "CANCELLED"],
-  ACCEPTED: ["ON_THE_WAY", "CANCELLED"],
-  ON_THE_WAY: ["ARRIVED", "CANCELLED"],
+  ACCEPTED: ["ON_THE_WAY", "IN_SESSION", "NO_SHOW", "CANCELLED"],
+  ON_THE_WAY: ["ARRIVED", "IN_SESSION", "NO_SHOW", "CANCELLED"],
   ARRIVED: ["IN_SESSION", "NO_SHOW", "CANCELLED"],
   IN_SESSION: ["COMPLETED", "CANCELLED"],
   COMPLETED: [],

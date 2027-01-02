@@ -37,6 +37,10 @@ export const homeVisitActionSchema = z.object({
   }),
 });
 
+export const noShowSchema = homeVisitIdParamSchema.extend({
+  body: z.object({ confirmNoShow: z.literal(true) }),
+});
+
 export const cancelHomeVisitSchema = z.object({
   body: z.object({
     reason: z.string().max(500).optional().nullable(),

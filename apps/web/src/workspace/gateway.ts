@@ -1,4 +1,5 @@
 import { api, ApiError } from "@/api/client";
+import { runHomeVisitAction } from "@/schedule/api";
 import {
   fetchSessionNotes,
   createSessionNote,
@@ -81,7 +82,7 @@ export const live: Gateway = {
   },
   async transition(v, action) {
     if (v.homeVisitId && action.slug !== "decline") {
-      await api.patch("/api/home-visits/" + v.id + "/" + action.slug, {});
+      await runHomeVisitAction(v.id, action);
     } else if (
       v.type === "Clinic" &&
       (action.slug === "accept" || action.slug === "decline")

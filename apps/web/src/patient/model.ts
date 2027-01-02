@@ -1,3 +1,4 @@
+import { awaitingSession } from "@/visits/useRunningLate";
 import type { Visit } from "@/visits/api";
 import { dayKey } from "@/workspace/model";
 export const start = (v: Visit) => v.booking.scheduledStart;
@@ -14,7 +15,10 @@ export function divide(visits: Visit[], now: number) {
     past: Visit[] = [];
   for (const v of visits) {
     const end = Date.parse(start(v)) + v.booking.durationMinutes * 60000;
-    const active = ["ON_THE_WAY", "ARRIVED", "IN_SESSION"].includes(v.status);
+    const active =
+      v.type !== "Clinic" &&
+      (awaitingSession(v.status) ||
+        ["ARRIVED", "IN_SESSION"].includes(v.status));
     if (!closed(v) && (active || end > now)) upcoming.push(v);
     else past.push(v);
   }
@@ -34,14 +38,9 @@ export function matches(v: Visit, query: string) {
   ];
   return fields.join(" ").toLowerCase().includes(query.trim().toLowerCase());
 }
-export const homeSteps = [
-  "ASSIGNED",
-  "ACCEPTED",
-  "ON_THE_WAY",
-  "ARRIVED",
-  "IN_SESSION",
-  "COMPLETED",
-];
+export const homeSteps = ["ASSIGNED", "ACCEPTED", "IN_SESSION", "COMPLETED"];
 export function stepOf(v: Visit) {
-  return v.status === "REQUESTED" ? 0 : homeSteps.indexOf(v.status);
+  if (v.status === "REQUESTED") return 0;
+  if (v.status === "ON_THE_WAY" || v.status === "ARRIVED") return 1;
+  return homeSteps.indexOf(v.status);
 }

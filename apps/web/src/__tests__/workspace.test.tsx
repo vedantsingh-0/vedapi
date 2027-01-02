@@ -94,6 +94,16 @@ describe("Therapist workspace", () => {
       renderToStaticMarkup(<VisitList visits={[]} open={vi.fn()} />),
     ).toContain("No appointments");
   });
+  it("sends an explicit confirmation for an overdue home visit using the booking ID", async () => {
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    const visit = { ...visits[0], status: "ACCEPTED", bookingStatus: "CONFIRMED" };
+    const missed = actions(visit, true).find((a) => a.slug === "no-show")!;
+    expect(missed.label).toBe("Patient not available");
+    await live.transition(visit, missed);
+    expect(fetch).toHaveBeenCalledWith("/api/home-visits/booking1/no-show",
+      expect.objectContaining({ method: "PATCH", body: '{"confirmNoShow":true}' }));
+  });
   it("sends home visit actions using the booking ID, never the home visit ID", async () => {
     const fetch = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", fetch);

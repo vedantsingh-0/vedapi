@@ -384,6 +384,71 @@ export function CallRow({
   );
 }
 
+type LateVisits = {
+  visits: {
+    id: string;
+    scheduledStart: string;
+    physiotherapist: { displayName: string };
+    homeVisit: { status: string };
+  }[];
+  more: boolean;
+};
+function DelayedVisits({ revision }: { revision: number }) {
+  const [data, setData] = useState<LateVisits>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number;
+    async function update() {
+      if (!document.hidden) {
+        try {
+          const result = await api.get<LateVisits>(
+            "/api/reception/late-visits",
+          );
+          if (!cancelled) {
+            setData(result);
+            setFailed(false);
+          }
+        } catch {
+          if (!cancelled) setFailed(true);
+        }
+      }
+      if (!cancelled) timer = window.setTimeout(update, 10000);
+    }
+    void update();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [revision]);
+  if (failed)
+    return (
+      <p role="alert">Unable to check delayed visits. Refresh to retry.</p>
+    );
+  if (!data?.visits.length) return null;
+  return (
+    <section className="ad-sheet" aria-label="Delayed home visits">
+      <h3>Running late · Home visits</h3>
+      {data.visits.map((visit) => (
+        <div key={visit.id} className="ad-work-row">
+          <strong>
+            {visit.physiotherapist.displayName} · {time(visit.scheduledStart)}{" "}
+            IST
+          </strong>
+          <small>
+            {dateLabel(visit.scheduledStart)} ·{" "}
+            {visit.homeVisit.status === "ON_THE_WAY"
+              ? "On the way"
+              : "Confirmed"}{" "}
+            · {visit.id}
+          </small>
+        </div>
+      ))}
+      {data.more && <p>Showing the 50 most recent delayed visits.</p>}
+    </section>
+  );
+}
+
 export function Reception({
   user,
   logout,
@@ -457,6 +522,7 @@ export function Reception({
             Refresh
           </button>
         </div>
+        <DelayedVisits revision={revision} />
         <div className="ad-row ad-controls">
           <h2>Intro calls{data ? " · " + data.total : ""}</h2>
           <p>30-minute slots · India time</p>
